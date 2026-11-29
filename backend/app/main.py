@@ -9,13 +9,15 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from dotenv import load_dotenv
 
+from . import db
+
 load_dotenv()
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("vivasayi")
 
 WISPR_API_KEY = os.getenv("WISPR_API_KEY", "")
-CORS_ORIGINS = os.getenv("CORS_ORIGINS", "http://localhost:5173").split(",")
+CORS_ORIGINS = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://localhost:3000,*").split(",")
 STT_PROVIDER = os.getenv("STT_PROVIDER", "wispr")
 
 WISPR_WS_URL = "wss://platform-api.wisprflow.ai/api/v1/dash/ws"
@@ -24,8 +26,9 @@ WISPR_WS_URL = "wss://platform-api.wisprflow.ai/api/v1/dash/ws"
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Vivasayi AI backend starting...")
+    db.init_db()
     logger.info(f"STT Provider: {STT_PROVIDER}")
-    logger.info(f"Wispr API Key configured: {'Yes' if WISPR_API_KEY else 'No'}")
+    logger.info(f"Wispr API Key status: {'Configured' if WISPR_API_KEY else 'Key not set'}")
     yield
     logger.info("Vivasayi AI backend shutting down...")
 
@@ -67,6 +70,7 @@ async def health():
         "status": "ok",
         "stt_provider": STT_PROVIDER,
         "wispr_configured": bool(WISPR_API_KEY),
+        "key_status": "configured" if WISPR_API_KEY else "Key not set",
     }
 
 
@@ -75,9 +79,17 @@ async def get_config():
     """Return client-safe configuration."""
     return {
         "stt_provider": STT_PROVIDER,
+        "wispr_configured": bool(WISPR_API_KEY),
+        "key_status": "configured" if WISPR_API_KEY else "Key not set",
         "supported_languages": ["en", "ta", "auto"],
         "default_language": "auto",
     }
+
+
+@app.get("/interactions")
+async def get_interactions(limit: int = 20):
+    """Retrieve persisted interactions from the database volume."""
+    return {"interactions": db.get_recent_interactions(limit)}
 
 
 # -- WebSocket: Speech endpoint --
@@ -152,7 +164,12 @@ async def _handle_wispr_session(ws: WebSocket):
         logger.info(f"Auth response: {auth_data}")
 
         # Notify client that session is ready
-        await ws.send_json({"type": "session.ready", "mode": "wispr"})
+        await ws.send_json({
+            "type": "session.ready",
+            "mode": "wispr",
+            "wispr_configured": True,
+            "key_status": "configured",
+        })
 
         current_language = language
 
@@ -223,10 +240,12 @@ async def _handle_wispr_session(ws: WebSocket):
                                 await wispr_ws.send(json.dumps(commit_msg))
 
                             elif msg_type == "process_command":
-                                # Generate demo response
+                                # Generate demo response and persist interaction
                                 text = data.get("text", "")
                                 lang = data.get("language", current_language)
+                                db.log_interaction("user", text, lang, is_demo=False)
                                 response = get_demo_response(text, lang)
+                                db.log_interaction("assistant", response["text"], response["language"], is_demo=True)
                                 await ws.send_json(response)
 
                             elif msg_type == "language.change":
@@ -277,10 +296,13 @@ async def _handle_webspeech_fallback(ws: WebSocket):
         config_msg = await ws.receive_text()
         logger.info(f"WebSpeech config: {config_msg}")
 
-        # Send ready signal
+        # Send ready signal with key configuration status
         await ws.send_json({
             "type": "session.ready",
             "mode": "webspeech",
+            "wispr_configured": bool(WISPR_API_KEY),
+            "key_status": "configured" if WISPR_API_KEY else "Key not set",
+            "notice": "Wispr API key not set. Using Web Speech API fallback." if not WISPR_API_KEY else None,
         })
 
         while True:
@@ -291,7 +313,9 @@ async def _handle_webspeech_fallback(ws: WebSocket):
             if msg_type == "process_command":
                 text = data.get("text", "")
                 language = data.get("language", "en")
+                db.log_interaction("user", text, language, is_demo=False)
                 response = get_demo_response(text, language)
+                db.log_interaction("assistant", response["text"], response["language"], is_demo=True)
                 await ws.send_json(response)
 
             elif msg_type == "language.change":

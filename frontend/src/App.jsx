@@ -21,6 +21,8 @@ export default function App() {
     assistantText,
     currentLanguage,
     error,
+    wisprConfigured,
+    keyStatus,
     start,
     stop,
     changeLanguage,
@@ -52,11 +54,25 @@ export default function App() {
           Your Agricultural Voice Assistant
         </p>
         {isActivated && (
-          <LanguageBadge
-            languages={LANGUAGES}
-            currentLanguage={currentLanguage}
-            onChangeLanguage={changeLanguage}
-          />
+          <div className="flex flex-col items-center gap-1.5 mt-2">
+            <LanguageBadge
+              languages={LANGUAGES}
+              currentLanguage={currentLanguage}
+              onChangeLanguage={changeLanguage}
+            />
+            <div className="mt-1">
+              <span
+                className={`inline-flex items-center gap-1.5 text-[10px] uppercase tracking-wider font-semibold px-2.5 py-0.5 rounded-full border ${
+                  wisprConfigured
+                    ? 'bg-emerald-900/60 text-emerald-200 border-emerald-500/40'
+                    : 'bg-amber-900/50 text-amber-200 border-amber-500/40'
+                }`}
+              >
+                <span className={`w-1.5 h-1.5 rounded-full ${wisprConfigured ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+                {wisprConfigured ? 'Wispr Flow Active' : 'Key not set • Web Speech Fallback'}
+              </span>
+            </div>
+          </div>
         )}
       </header>
 

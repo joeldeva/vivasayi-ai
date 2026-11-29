@@ -1,0 +1,33 @@
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: vivasayi-backend
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      - HOST=0.0.0.0
+      - PORT=8000
+      - WISPR_API_KEY=${WISPR_API_KEY:-}
+      - STT_PROVIDER=${STT_PROVIDER:-wispr}
+      - CORS_ORIGINS=*
+      - DATABASE_PATH=/app/data/vivasayi.db
+    volumes:
+      - vivasayi_data:/app/data
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: vivasayi-frontend
+    restart: unless-stopped
+    ports:
+      - "5173:80"
+    depends_on:
+      - backend
+
+volumes:
+  vivasayi_data:
+    name: vivasayi_data

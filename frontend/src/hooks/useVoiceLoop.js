@@ -56,6 +56,8 @@ export function useVoiceLoop() {
   const [assistantText, setAssistantText] = useState('');
   const [currentLanguage, setCurrentLanguage] = useState('auto'); // 'auto' | 'ta' | 'en'
   const [error, setError] = useState(null);
+  const [wisprConfigured, setWisprConfigured] = useState(false);
+  const [keyStatus, setKeyStatus] = useState('Key not set');
 
   const wsRef = useRef(null);
   const stateRef = useRef(state);
@@ -64,6 +66,7 @@ export function useVoiceLoop() {
   const modeRef = useRef('wispr'); // 'wispr' or 'webspeech'
   const webSpeechRecognitionRef = useRef(null);
   const resumeTimerRef = useRef(null);
+  const announcedKeyNotSetRef = useRef(false);
 
   useEffect(() => {
     stateRef.current = state;
@@ -381,7 +384,10 @@ export function useVoiceLoop() {
           switch (data.type) {
             case 'session.ready':
               modeRef.current = data.mode || 'wispr';
-              resolve(modeRef.current);
+              const isConfigured = Boolean(data.wispr_configured);
+              setWisprConfigured(isConfigured);
+              setKeyStatus(data.key_status || (isConfigured ? 'configured' : 'Key not set'));
+              resolve({ mode: modeRef.current, wisprConfigured: isConfigured });
               break;
 
             case 'transcription.partial':
@@ -457,7 +463,22 @@ export function useVoiceLoop() {
     setAssistantText('');
 
     try {
-      const mode = await connectWebSocket();
+      const sessionInfo = await connectWebSocket();
+      const mode = typeof sessionInfo === 'object' ? sessionInfo.mode : sessionInfo;
+      const isConfigured = typeof sessionInfo === 'object' ? sessionInfo.wisprConfigured : false;
+
+      // If Wispr API key is not configured, announce "Key not set" gracefully on first activation
+      if (!isConfigured && !announcedKeyNotSetRef.current) {
+        announcedKeyNotSetRef.current = true;
+        const announcement =
+          langRef.current === 'ta'
+            ? 'விஸ்பர் சாவி அமைக்கப்படவில்லை. இணைய பேச்சு முறை இயங்குகிறது.'
+            : 'Wispr API key not set. Using Web Speech API fallback.';
+        setAssistantText(`[Notice] ${announcement}`);
+        speakAndResume(announcement, langRef.current);
+        return;
+      }
+
       setState('listening');
 
       if (mode === 'webspeech') {
@@ -472,7 +493,7 @@ export function useVoiceLoop() {
       setState('listening');
       startWebSpeech();
     }
-  }, [connectWebSocket, recorderStart, startWebSpeech]);
+  }, [connectWebSocket, recorderStart, startWebSpeech, speakAndResume]);
 
   const stop = useCallback(() => {
     if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current);
@@ -512,6 +533,8 @@ export function useVoiceLoop() {
     assistantText,
     currentLanguage,
     error,
+    wisprConfigured,
+    keyStatus,
     start,
     stop,
     changeLanguage,
