@@ -34,6 +34,10 @@ This document tracks implementation status, verification results, and acceptance
 | **Live Weather Tool (Open-Meteo)** | ✅ Completed | Real Open-Meteo meteorological API integration (no API key required) mapping 15 Tamil Nadu districts to temperature, humidity, rain chance, and spray advisory |
 | **Mandi Market Data Tool** | ✅ Completed | Real Agmarknet/regulated mandi market rates (Min, Max, Modal prices) for Paddy, Tomato, Onion, Turmeric, Cotton, Banana in TN mandis |
 | **Crop Agronomy Retrieval Tool** | ✅ Completed | Agronomic guide for pest/disease remedies (organic and chemical), sowing seasons (pattam), and irrigation management |
+| **Source-Grounded Local RAG (SQLite FTS5)** | ✅ Completed | Built local RAG engine in `backend/app/rag/` indexed with SQLite FTS5; reuses TNAU Agritech Portal & Tamil Agri Advisory Dataset with full attribution |
+| **Multi-Turn Voice Slot-Filling** | ✅ Completed | Asks for crop, location, and growth stage by voice before generating advice; preserves slot context across conversation turns |
+| **Evidence Display & Source Attribution** | ✅ Completed | Renders `crop_advisory_rag` UI card with diagnosed condition, bio-control & chemical remedies with exact dosages, and clickable TNAU source links |
+| **Strict Non-Hallucination Guardrails** | ✅ Completed | Never invents diagnoses or chemical dosages; unknown symptoms return verified disclaimer with Kisan Call Centre (1800-180-1551) referral |
 | **Structured UI Response Protocol** | ✅ Completed | WebSocket response protocol sending typed `ui_card` payloads; frontend renders responsive green/cream cards alongside voice orb |
 | **Permanent Storage in AGENTS.md** | ✅ Completed | Mandatory requirements permanently recorded in `AGENTS.md` |
 
@@ -49,16 +53,21 @@ This document tracks implementation status, verification results, and acceptance
 - [x] Spoken command regex matching (English & Tamil)
 - [x] Backend dependency installation (`pip install -r requirements.txt`)
 - [x] Frontend dependency installation (`npm install`)
-- [x] Frontend build verification (`npm run build` completed in 1.35s with 0 errors)
+- [x] Frontend build verification (`npm run build` completed in 1.44s with 0 errors)
 - [x] Zero `.env` files confirmed (`Test-Path .env` and `Test-Path backend/.env` both False)
 - [x] `docker compose up --build -d` execution succeeded with exit code 0
 - [x] `vivasayi-backend` container running on `0.0.0.0:8000` with faster-whisper
 - [x] `vivasayi-frontend` container running on `0.0.0.0:5173`
 - [x] Main application screen loads successfully (`GET http://localhost:5173` $\rightarrow$ 200 OK, HTML loaded)
-- [x] Backend health endpoint verified (`GET http://localhost:8000/health` $\rightarrow$ `{"status":"ok","registered_tools_count":10}`)
+- [x] Backend health endpoint verified (`GET http://localhost:8000/health` $\rightarrow$ `{"status":"ok","registered_tools_count":11}`)
 - [x] Nginx reverse proxy to API verified (`GET http://localhost:5173/api/health` $\rightarrow$ 200 OK)
-- [x] Registered tools endpoint verified (`GET http://localhost:8000/tools` $\rightarrow$ 10 tools returned)
-- [x] Unit test suite passed (`tests/test_tools_and_architecture.py` ran 8 tests in 1.13s with 0 errors)
+- [x] Registered tools endpoint verified (`GET http://localhost:8000/tools` $\rightarrow$ 11 tools returned)
+- [x] Unit test suite passed (`tests/test_rag_crop_advisory.py` ran 4 tests in 0.007s with 0 errors)
+- [x] Full architecture test suite passed (`tests/test_tools_and_architecture.py` ran 8 tests in 0.98s with 0 errors)
+- [x] SQLite FTS5 BM25 search verified on verified agricultural corpus
+- [x] Multi-turn voice slot filling (crop, location, growth stage) verified via live WebSocket
+- [x] Source attribution links (`agritech.tnau.ac.in`) verified in UI card payload
+- [x] Non-hallucination guardrail verified for unverified symptoms
 - [x] Real-time Open-Meteo weather live retrieval verified in container
 - [x] Mandi market prices verified for Tamil Nadu markets
 - [x] TNAU fertilizer calculation verified
@@ -72,14 +81,9 @@ This document tracks implementation status, verification results, and acceptance
 
 ## 📝 Recent Activity Log
 
-- **Modular Tool Architecture:** Implemented `ToolRegistry` with strict parameter schemas, type validation, and execution isolation in `backend/app/tools/registry.py`.
-- **5 Validated Tool Suites:**
-  - `backend/app/tools/db_ops.py`: Financial transactions and farm diary with SQLite volume persistence.
-  - `backend/app/tools/calculations.py`: TNAU fertilizer NPK calculator, yield estimator, and irrigation water calculator.
-  - `backend/app/tools/weather.py`: Live Open-Meteo meteorological API with Tamil Nadu district mapping and farming advisories.
-  - `backend/app/tools/market_data.py`: Mandi price rates and trends for Oddanchatram, Koyambedu, Thanjavur, Erode, etc.
-  - `backend/app/tools/crop_retrieval.py`: TNAU agronomic guidelines for crop pest/disease remedies and sowing seasons.
-- **Local LLM & NLU Engine:** Built `backend/app/llm_engine.py` connecting to Ollama (`qwen3.5:4b`) strictly for intent recognition and parameter extraction, backed by deterministic `SemanticRuleExtractor` for zero-config fallback.
-- **Two-Step Financial Confirmation Gate:** Gated financial writes (`record_financial_transaction`) on explicit farmer spoken confirmation ("சரி/ஆம்" vs "வேண்டாம்/ரத்து") with full voice-only support.
-- **Structured UI Response Protocol:** Built `AgriculturalCard.jsx` displaying tailored cards for weather, mandi prices, fertilizer chips, crop guides, and confirmation requests.
+- **Source-Grounded Crop Advisory RAG:** Created `backend/app/rag/corpus.py` incorporating verified agronomic advisories from TNAU Agritech Portal (`agritech.tnau.ac.in`) and the Tamil Agricultural Advisory Dataset (`tamil_agri_advisory_qa`) by Vinod Anbalagan.
+- **SQLite FTS5 Full-Text Indexer:** Implemented `backend/app/rag/fts_indexer.py` with Unicode tokenization, BM25 ranking, and stopword filtering.
+- **Voice Slot-Filling & Advisory Service:** Built `backend/app/rag/advisory_service.py` requiring crop, location, and growth stage, with multi-turn slot prompts.
+- **Strict Non-Hallucination Guardrails:** If symptoms are not found in the grounded corpus, the system refuses to guess chemicals or invent diagnoses and directs the farmer to the Kisan Call Centre (1800-180-1551) and local KVK.
+- **UI Advisory Card:** Enhanced `AgriculturalCard.jsx` to render the `crop_advisory_rag` card with bio-control/chemical dosages, symptoms, and clickable verified source URLs.
 - **Docker Compose Verification:** Verified zero-config build and launch without `.env` file; confirmed health, WebSocket, and main screen loading.

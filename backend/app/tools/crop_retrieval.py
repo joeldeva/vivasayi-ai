@@ -188,7 +188,70 @@ def get_crop_info(crop: str, topic: str = "general") -> Dict[str, Any]:
         }
 
 
-# Register crop tool
+from ..rag import get_source_grounded_advisory, normalize_growth_stage
+
+
+async def get_crop_advisory(
+    crop: str,
+    location: str,
+    growth_stage: str,
+    query: str = "",
+) -> Dict[str, Any]:
+    """Execute source-grounded crop advisory using SQLite FTS5 RAG against TNAU knowledge base."""
+    normalized_stage = normalize_growth_stage(growth_stage) or growth_stage
+    res = await get_source_grounded_advisory(
+        query=query,
+        crop=crop,
+        location=location,
+        growth_stage=normalized_stage,
+        language="ta",
+    )
+    return res
+
+
+# Register crop advisory RAG tool
+registry.register(
+    name="get_crop_advisory",
+    category="crop",
+    description="Retrieve source-grounded crop advisory from verified TNAU database using local RAG. Requires crop, location/district, and crop growth stage. Never invents diagnoses or chemical dosages.",
+    parameters=[
+        ParameterSchema(
+            name="crop",
+            type="string",
+            description="Crop name (paddy, tomato, turmeric, banana, cotton, onion)",
+            required=True,
+            clarification_prompt_ta="எந்த பயிரைப் பற்றி கேட்கிறீர்கள்? (நெல், தக்காளி, மஞ்சள், வாழை, பருத்தி, வெங்காயம்)",
+            clarification_prompt_en="Which crop is this regarding? (paddy, tomato, turmeric, banana, cotton, onion)",
+        ),
+        ParameterSchema(
+            name="location",
+            type="string",
+            description="District or town in Tamil Nadu (e.g. Thanjavur, Madurai, Coimbatore, Trichy, Erode, Salem)",
+            required=True,
+            clarification_prompt_ta="உங்கள் ஊர் அல்லது மாவட்டம் எது? (எ.கா. தஞ்சாவூர், மதுரை, திருச்சி, கோவை)",
+            clarification_prompt_en="Which district or location is your farm in? (e.g. Thanjavur, Madurai, Coimbatore, Trichy)",
+        ),
+        ParameterSchema(
+            name="growth_stage",
+            type="string",
+            description="Crop growth stage: nursery (நாற்று), vegetative/tillering (வளர்ச்சி/தூர்), flowering (பூக்கும் பருவம்), fruiting/milking (காய்/கதிர் பருவம்)",
+            required=True,
+            clarification_prompt_ta="பயிர் இப்போது எந்த பருவத்தில் உள்ளது? (நாற்று, தூர் கட்டுதல்/வளர்ச்சி பருவம், பூக்கும் பருவம், அல்லது காய்/கதிர் பருவம்?)",
+            clarification_prompt_en="What growth stage is the crop in? (Nursery, Vegetative/Tillering, Flowering, or Fruiting?)",
+        ),
+        ParameterSchema(
+            name="query",
+            type="string",
+            description="Symptoms or pest/disease query description (e.g. yellow leaves, leaf curl, blast, caterpillar)",
+            required=False,
+            default="",
+        ),
+    ],
+    handler=get_crop_advisory,
+    ui_card_type="crop_advisory_rag",
+    requires_confirmation=False,
+)
+
 registry.register(
     name="get_crop_info",
     category="crop",

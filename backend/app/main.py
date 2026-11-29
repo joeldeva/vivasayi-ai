@@ -12,6 +12,7 @@ from dotenv import load_dotenv
 
 from . import db
 from . import whisper_engine
+from .rag import init_fts_index
 from .tools.registry import registry, ToolExecutionResult
 from .llm_engine import (
     SessionContext,
@@ -59,6 +60,7 @@ def resolve_stt_provider() -> Tuple[str, str, Dict[str, Any]]:
 async def lifespan(app: FastAPI):
     logger.info("Vivasayi AI backend starting...")
     db.init_db()
+    init_fts_index()
 
     # Pre-warm or discover whisper engine in background
     if whisper_engine.is_available():
@@ -163,6 +165,14 @@ async def execute_farmer_command(
             context.pending_action = tool_result.pending_action
         else:
             context.clear_pending_action()
+
+        # Handle pending advisory clarification slot
+        if tool_result.status == "needs_clarification" and tool_result.tool_name == "get_crop_advisory":
+            missing = (tool_result.ui_card or {}).get("data", {}).get("missing_parameter")
+            if missing in ["crop", "location", "growth_stage"]:
+                context.pending_advisory_slot = missing
+        elif tool_result.status in ["success", "help"]:
+            context.clear_pending_advisory()
 
     # 4. Unknown intent or general query
     else:

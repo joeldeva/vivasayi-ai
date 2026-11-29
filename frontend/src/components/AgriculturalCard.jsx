@@ -16,6 +16,7 @@ export default function AgriculturalCard({ card, pendingConfirmation = false }) 
           {type === 'yield_calc' && '🌾'}
           {type === 'water_calc' && '💧'}
           {type === 'crop_info' && '🌿'}
+          {type === 'crop_advisory_rag' && '🔬'}
           {type === 'financial_transaction' && '💰'}
           {type === 'confirmation_request' && '⚠️'}
           {type === 'financial_summary' && '📊'}
@@ -200,6 +201,106 @@ export default function AgriculturalCard({ card, pendingConfirmation = false }) 
                 🌱 விதைப்பு பட்டங்கள்:
               </span>
               <p className="text-[11px] text-agri-cream-100">{data.seasons_ta}</p>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Source-Grounded Crop Advisory RAG Card */}
+      {type === 'crop_advisory_rag' && (
+        <div className="space-y-2.5 text-xs">
+          {/* Metadata chips: Crop, Location, Growth stage */}
+          <div className="flex flex-wrap items-center gap-1.5 pb-1">
+            <span className="bg-agri-green-800/90 text-amber-200 border border-agri-green-600/50 px-2 py-0.5 rounded-md text-[10px] font-semibold">
+              🌾 {data.crop_ta} ({data.crop})
+            </span>
+            <span className="bg-agri-green-800/90 text-agri-cream-100 border border-agri-green-600/50 px-2 py-0.5 rounded-md text-[10px] font-medium">
+              📍 {data.location}
+            </span>
+            <span className="bg-agri-green-800/90 text-emerald-300 border border-agri-green-600/50 px-2 py-0.5 rounded-md text-[10px] font-medium">
+              🌱 {data.growth_stage}
+            </span>
+          </div>
+
+          {/* Condition diagnosis */}
+          <div className="bg-agri-green-900/50 border border-agri-green-700/50 rounded-xl p-2.5">
+            <div className="text-[10px] uppercase text-agri-green-300/80 font-bold tracking-wider">
+              கண்டறியப்பட்ட பாதிப்பு (Identified Condition):
+            </div>
+            <div className="text-sm font-bold text-amber-200 mt-0.5">
+              {data.condition_name_ta}
+            </div>
+            <div className="text-[10px] text-agri-cream-200/70 italic">
+              {data.condition_name}
+            </div>
+            {data.symptoms_ta && (
+              <p className="text-[11px] text-agri-cream-100 mt-1.5 leading-snug">
+                <span className="font-semibold text-agri-cream-200">அறிகுறி:</span> {data.symptoms_ta}
+              </p>
+            )}
+          </div>
+
+          {/* Immediate Action: Organic Remedy */}
+          {data.organic_remedy_ta && (
+            <div className="bg-emerald-950/40 border border-emerald-600/40 rounded-xl p-2.5">
+              <span className="text-[10px] uppercase font-bold text-emerald-300 tracking-wider flex items-center gap-1 mb-0.5">
+                <span>🌱</span> உடனடி இயற்கை / உயிரியல் தீர்வு (Bio-Control):
+              </span>
+              <p className="text-[11px] text-emerald-100 leading-snug">
+                {data.organic_remedy_ta}
+              </p>
+            </div>
+          )}
+
+          {/* Immediate Action: Approved Chemical Remedy */}
+          {data.chemical_remedy_ta && (
+            <div className="bg-blue-950/40 border border-blue-600/40 rounded-xl p-2.5">
+              <span className="text-[10px] uppercase font-bold text-blue-300 tracking-wider flex items-center gap-1 mb-0.5">
+                <span>🧪</span> பரிந்துரைக்கப்பட்ட ரசாயனம் (Approved Chemical):
+              </span>
+              <p className="text-[11px] text-blue-100 leading-snug">
+                {data.chemical_remedy_ta}
+              </p>
+            </div>
+          )}
+
+          {/* Cultural practices */}
+          {data.cultural_practices_ta && (
+            <div className="bg-agri-green-900/40 border border-agri-green-700/30 rounded-xl p-2.5">
+              <span className="text-[10px] uppercase font-bold text-agri-green-300 tracking-wider block mb-0.5">
+                🛡️ தடுப்பு மேலாண்மை (Prevention):
+              </span>
+              <p className="text-[11px] text-agri-cream-200 leading-snug">
+                {data.cultural_practices_ta}
+              </p>
+            </div>
+          )}
+
+          {/* Evidence Sources & Attribution Links */}
+          {data.sources && data.sources.length > 0 && (
+            <div className="pt-1.5 border-t border-agri-green-700/30">
+              <span className="text-[9px] uppercase font-bold text-agri-green-400 tracking-wider block mb-1">
+                📚 சரிபார்க்கப்பட்ட ஆதாரங்கள் (Verified Sources):
+              </span>
+              <div className="space-y-1">
+                {data.sources.map((src, idx) => (
+                  <div key={idx} className="flex items-center justify-between text-[10px]">
+                    <span className="text-agri-cream-200/90 font-medium truncate max-w-[200px]">
+                      {src.title}
+                    </span>
+                    {src.url && (
+                      <a
+                        href={src.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-amber-300 hover:text-amber-200 underline font-medium text-[9px] shrink-0 ml-2"
+                      >
+                        ஆதாரம் பார் ↗
+                      </a>
+                    )}
+                  </div>
+                ))}
+              </div>
             </div>
           )}
         </div>

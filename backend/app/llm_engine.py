@@ -18,7 +18,10 @@ LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "4.0"))
 class SessionContext(BaseModel):
     session_id: str = "default"
     last_crop: Optional[str] = None
-    last_district: Optional[str] = "Thanjavur"
+    last_district: Optional[str] = None
+    last_growth_stage: Optional[str] = None
+    last_advisory_query: Optional[str] = None
+    pending_advisory_slot: Optional[str] = None  # "crop" | "location" | "growth_stage"
     pending_action: Optional[Dict[str, Any]] = None  # Two-step confirmation for financial writes
     active_language: str = "ta"
     history: List[Dict[str, str]] = []
@@ -31,8 +34,15 @@ class SessionContext(BaseModel):
         if district:
             self.last_district = district
 
+    def update_growth_stage(self, stage: Optional[str]):
+        if stage:
+            self.last_growth_stage = stage
+
     def clear_pending_action(self):
         self.pending_action = None
+
+    def clear_pending_advisory(self):
+        self.pending_advisory_slot = None
 
 
 class IntentExtractionResult(BaseModel):
@@ -115,14 +125,23 @@ def _extract_crop(text: str, context: SessionContext) -> Optional[str]:
     return context.last_crop
 
 
-def _extract_district(text: str, context: SessionContext) -> str:
+def _extract_district(text: str, context: SessionContext) -> Optional[str]:
     """Extract Tamil Nadu district from text or fallback to context."""
     t = text.lower()
     from .tools.weather import DISTRICT_COORDINATES
     for key, info in DISTRICT_COORDINATES.items():
         if key in t or info["name_ta"] in text or info["name_en"].lower() in t:
             return info["name_en"]
-    return context.last_district or "Thanjavur"
+    return context.last_district
+
+
+def _extract_growth_stage(text: str, context: SessionContext) -> Optional[str]:
+    """Extract crop growth stage from text or fallback to context."""
+    from .rag import normalize_growth_stage
+    stage = normalize_growth_stage(text)
+    if stage:
+        return stage
+    return context.last_growth_stage
 
 
 class SemanticRuleExtractor:
@@ -137,6 +156,41 @@ class SemanticRuleExtractor:
         # Helper matching functions that work across Tamil Unicode and English
         def has_any(keywords: List[str]) -> bool:
             return any(k.lower() in t for k in keywords)
+
+        # 0. Check for pending multi-turn advisory slot-filling!
+        if context.pending_advisory_slot:
+            slot = context.pending_advisory_slot
+            if slot == "crop":
+                crop = _extract_crop(text, context)
+                if crop:
+                    context.update_crop(crop)
+                    context.pending_advisory_slot = None
+            elif slot == "location":
+                loc = _extract_district(text, context)
+                if loc:
+                    context.update_district(loc)
+                    context.pending_advisory_slot = None
+            elif slot == "growth_stage":
+                stage = _extract_growth_stage(text, context)
+                if stage:
+                    context.update_growth_stage(stage)
+                    context.pending_advisory_slot = None
+
+            # Re-trigger crop advisory with accumulated slots
+            args = {"query": context.last_advisory_query or text}
+            if context.last_crop:
+                args["crop"] = context.last_crop
+            if context.last_district:
+                args["location"] = context.last_district
+            if context.last_growth_stage:
+                args["growth_stage"] = context.last_growth_stage
+
+            return IntentExtractionResult(
+                intent="get_crop_advisory",
+                tool_name="get_crop_advisory",
+                arguments=args,
+                provider="rule_engine",
+            )
 
         # 1. Check for confirmation responses when an action is pending!
         if context.pending_action:
@@ -302,11 +356,32 @@ class SemanticRuleExtractor:
                 provider="rule_engine",
             )
 
-        # 10. Crop agronomic info: நோய், பூச்சி, மருந்து, பட்டம், pest, disease, remedy, season, pattam
-        if has_any(["நோய்", "பூச்சி", "மருந்து", "பட்டம்", "விதைப்பு", "தடுப்பு", "pest", "disease", "remedy", "season", "pattam", "sowing"]):
+        # 10. Source-grounded Crop Advisory RAG: நோய், பூச்சி, மருந்து, புழு, கருகல், புள்ளி, அழுகல், சுருட்டு, pest, disease, symptom, advisory
+        if has_any(["நோய்", "பூச்சி", "மருந்து", "புழு", "கருகல்", "புள்ளி", "அழுகல்", "சுருட்டு", "வாடல்", "வெண்கதிர்", "மஞ்சள் ஆகுது", "தீய்ந்து", "துளைப்பான்", "pest", "disease", "symptom", "blight", "borer", "wilt", "rot", "remedy", "advisory", "spray", "cure"]):
             crop = _extract_crop(text, context)
-            topic = "pest_disease" if has_any(["நோய்", "பூச்சி", "மருந்து", "pest", "disease"]) else "sowing_season"
-            args = {"topic": topic}
+            loc = _extract_district(text, context)
+            stage = _extract_growth_stage(text, context)
+            context.last_advisory_query = text
+
+            args = {"query": text}
+            if crop:
+                args["crop"] = crop
+            if loc:
+                args["location"] = loc
+            if stage:
+                args["growth_stage"] = stage
+
+            return IntentExtractionResult(
+                intent="get_crop_advisory",
+                tool_name="get_crop_advisory",
+                arguments=args,
+                provider="rule_engine",
+            )
+
+        # 11. Sowing season / general cultivation guide: பட்டம், விதைப்பு, சாகுபடி, season, sowing
+        if has_any(["பட்டம்", "விதைப்பு", "சாகுபடி", "season", "pattam", "sowing", "cultivation"]):
+            crop = _extract_crop(text, context)
+            args = {"topic": "sowing_season"}
             if crop:
                 args["crop"] = crop
             return IntentExtractionResult(
