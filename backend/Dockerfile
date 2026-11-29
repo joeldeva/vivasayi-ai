@@ -6,12 +6,18 @@ WORKDIR /app
 ENV HOST=0.0.0.0 \
     PORT=8000 \
     WISPR_API_KEY="" \
-    STT_PROVIDER=wispr \
+    STT_PROVIDER=faster-whisper \
+    WHISPER_MODEL_SIZE=tiny \
     CORS_ORIGINS="*" \
     DATABASE_PATH="/app/data/vivasayi.db" \
     PYTHONUNBUFFERED=1
 
-# Install dependencies
+# Install system dependencies (libgomp1 required for CTranslate2 / OpenMP)
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install Python dependencies
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
@@ -20,7 +26,7 @@ COPY app/ ./app/
 COPY run.py .
 
 # Create directory for persistent volume mount
-RUN mkdir -p /app/data
+RUN mkdir -p /app/data /root/.cache/huggingface
 
 EXPOSE 8000
 

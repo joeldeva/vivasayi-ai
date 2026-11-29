@@ -4,12 +4,14 @@ import asyncio
 import base64
 import logging
 from contextlib import asynccontextmanager
+from typing import Tuple, Dict, Any
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from dotenv import load_dotenv
 
 from . import db
+from . import whisper_engine
 
 load_dotenv()
 
@@ -18,22 +20,54 @@ logger = logging.getLogger("vivasayi")
 
 WISPR_API_KEY = os.getenv("WISPR_API_KEY", "")
 CORS_ORIGINS = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://localhost:3000,*").split(",")
-STT_PROVIDER = os.getenv("STT_PROVIDER", "wispr")
+STT_PROVIDER = os.getenv("STT_PROVIDER", "faster-whisper" if whisper_engine.is_available() else "wispr")
 
 WISPR_WS_URL = "wss://platform-api.wisprflow.ai/api/v1/dash/ws"
+
+
+def resolve_stt_provider() -> Tuple[str, str, Dict[str, Any]]:
+    """
+    Resolve the active STT provider according to priority:
+    1. Wispr Flow: if requested and WISPR_API_KEY is configured.
+    2. Faster-Whisper: local high-performance engine using discovered/cached models.
+    3. Web Speech API: browser-native fallback.
+    Never misrepresents fallback usage.
+    """
+    if STT_PROVIDER == "wispr" and WISPR_API_KEY:
+        return "wispr", "Wispr Flow (Cloud)", {"key_status": "configured"}
+
+    if whisper_engine.is_available():
+        info = whisper_engine.get_info()
+        label = "Faster-Whisper (Local CPU)"
+        if info.get("is_local_discovered"):
+            label += " [Discovered Model]"
+        return "faster-whisper", label, info
+
+    reason = "Wispr API key not set" if not WISPR_API_KEY else "Local engine unavailable"
+    return "webspeech", f"Web Speech API Fallback ({reason})", {"key_status": "Key not set" if not WISPR_API_KEY else "configured"}
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Vivasayi AI backend starting...")
     db.init_db()
-    logger.info(f"STT Provider: {STT_PROVIDER}")
+
+    # Pre-warm or discover whisper engine in background
+    if whisper_engine.is_available():
+        try:
+            whisper_engine.get_whisper_model()
+            logger.info("Faster-whisper engine pre-warmed successfully")
+        except Exception as e:
+            logger.warning(f"Whisper pre-warm notice: {e}")
+
+    active_id, active_label, _ = resolve_stt_provider()
+    logger.info(f"Active STT Provider: {active_label} (id={active_id})")
     logger.info(f"Wispr API Key status: {'Configured' if WISPR_API_KEY else 'Key not set'}")
     yield
     logger.info("Vivasayi AI backend shutting down...")
 
 
-app = FastAPI(title="Vivasayi AI Backend", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="Vivasayi AI Backend", version="0.2.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -66,23 +100,32 @@ def get_demo_response(text: str, language: str = "en") -> dict:
 # -- Health check --
 @app.get("/health")
 async def health():
+    active_id, active_label, details = resolve_stt_provider()
     return {
         "status": "ok",
         "stt_provider": STT_PROVIDER,
+        "active_stt": active_id,
+        "active_stt_label": active_label,
         "wispr_configured": bool(WISPR_API_KEY),
         "key_status": "configured" if WISPR_API_KEY else "Key not set",
+        "faster_whisper_available": whisper_engine.is_available(),
+        "whisper_details": details,
     }
 
 
 @app.get("/config")
 async def get_config():
-    """Return client-safe configuration."""
+    """Return client-safe configuration with real active provider data."""
+    active_id, active_label, details = resolve_stt_provider()
     return {
         "stt_provider": STT_PROVIDER,
+        "active_stt": active_id,
+        "active_stt_label": active_label,
         "wispr_configured": bool(WISPR_API_KEY),
         "key_status": "configured" if WISPR_API_KEY else "Key not set",
         "supported_languages": ["en", "ta", "auto"],
         "default_language": "auto",
+        "faster_whisper_info": details if active_id == "faster-whisper" else None,
     }
 
 
@@ -98,37 +141,149 @@ async def websocket_speech(ws: WebSocket):
     await ws.accept()
     logger.info("Client WebSocket connected")
 
-    if STT_PROVIDER == "wispr" and WISPR_API_KEY:
+    active_id, active_label, details = resolve_stt_provider()
+    logger.info(f"Routing speech session to provider: {active_id} ({active_label})")
+
+    if active_id == "wispr":
         await _handle_wispr_session(ws)
+    elif active_id == "faster-whisper":
+        await _handle_faster_whisper_session(ws, details)
     else:
         await _handle_webspeech_fallback(ws)
 
 
+async def _handle_faster_whisper_session(ws: WebSocket, details: Dict[str, Any]):
+    """Handle speech recognition locally using faster-whisper."""
+    logger.info("Starting faster-whisper local speech session")
+    audio_buffer = bytearray()
+    current_language = "auto"
+
+    try:
+        # 1. Receive session config from client
+        config_msg = await ws.receive_text()
+        config_data = json.loads(config_msg)
+        current_language = config_data.get("language", "auto")
+
+        # 2. Send ready confirmation with accurate provider metadata
+        model_name = details.get("model_name_or_path", "tiny")
+        is_local = details.get("is_local_discovered", False)
+        display_label = f"Faster-Whisper ({'Cached' if is_local else 'Local'} CPU)"
+
+        await ws.send_json({
+            "type": "session.ready",
+            "mode": "faster-whisper",
+            "active_stt": "faster-whisper",
+            "stt_label": display_label,
+            "wispr_configured": bool(WISPR_API_KEY),
+            "key_status": "configured" if WISPR_API_KEY else "Key not set",
+            "whisper_model": str(model_name),
+            "is_local": is_local,
+            "notice": "Wispr API key not set. Local Faster-Whisper engine active." if not WISPR_API_KEY else None,
+        })
+
+        while True:
+            message = await ws.receive()
+            if message["type"] == "websocket.disconnect":
+                logger.info("Client disconnected from faster-whisper session")
+                break
+            if message["type"] == "websocket.receive":
+                # Handle text messages
+                if "text" in message and message["text"]:
+                    data = json.loads(message["text"])
+                    msg_type = data.get("type", "")
+
+                    if msg_type == "audio":
+                        # Base64 encoded 16kHz Int16 PCM chunk
+                        b64_data = data.get("audio", "")
+                        if b64_data:
+                            chunk_bytes = base64.b64decode(b64_data)
+                            audio_buffer.extend(chunk_bytes)
+
+                    elif msg_type == "commit":
+                        # Silence detected / speech ended: run faster-whisper transcription
+                        logger.info(f"Commit received. Audio buffer length: {len(audio_buffer)} bytes")
+                        if len(audio_buffer) >= 3200:
+                            loop = asyncio.get_event_loop()
+                            # Transcribe in executor to avoid blocking the event loop
+                            result = await loop.run_in_executor(
+                                None,
+                                whisper_engine.transcribe_pcm,
+                                bytes(audio_buffer),
+                                current_language,
+                            )
+
+                            if result and result.get("text"):
+                                logger.info(f"Faster-whisper transcribed: '{result['text']}' (lang={result['language']})")
+                                await ws.send_json({
+                                    "type": "transcription.final",
+                                    "text": result["text"],
+                                    "language": result["language"],
+                                    "confidence": result.get("probability", 1.0),
+                                    "provider": "faster-whisper",
+                                })
+                            else:
+                                logger.info("Faster-whisper returned empty transcript")
+                                await ws.send_json({
+                                    "type": "transcription.final",
+                                    "text": "",
+                                    "language": current_language,
+                                    "provider": "faster-whisper",
+                                })
+                        else:
+                            await ws.send_json({
+                                "type": "transcription.final",
+                                "text": "",
+                                "language": current_language,
+                                "provider": "faster-whisper",
+                            })
+                        
+                        # Reset audio buffer for next conversation turn
+                        audio_buffer.clear()
+
+                    elif msg_type == "process_command":
+                        # Spoken query command processing
+                        text = data.get("text", "")
+                        lang = data.get("language", current_language)
+                        db.log_interaction("user", text, lang, is_demo=False)
+                        response = get_demo_response(text, lang)
+                        db.log_interaction("assistant", response["text"], response["language"], is_demo=True)
+                        response["active_stt"] = "faster-whisper"
+                        await ws.send_json(response)
+
+                    elif msg_type == "language.change":
+                        current_language = data.get("language", "auto")
+                        logger.info(f"Language changed to: {current_language}")
+                        await ws.send_json({
+                            "type": "language.changed",
+                            "language": current_language,
+                        })
+
+                    elif msg_type == "session.end":
+                        break
+
+    except WebSocketDisconnect:
+        logger.info("Client disconnected from faster-whisper session")
+    except Exception as e:
+        logger.error(f"Error in faster-whisper session: {e}")
+        try:
+            await ws.send_json({"type": "error", "message": str(e)})
+        except Exception:
+            pass
+
+
 async def _handle_wispr_session(ws: WebSocket):
-    """Proxy audio to Wispr Flow and return transcriptions + demo responses.
-    
-    Wispr Flow protocol:
-    1. Connect with api_key in query param
-    2. Send {"type": "start", "language": "ta"} (or "auth" type)
-    3. Wait for {"status": "auth"} confirmation
-    4. Stream {"type": "append", "audio": "<base64>", "position": N}
-    5. Send {"type": "commit", "total_packets": N} to end
-    6. Receive {"type": "transcription", "is_final": bool, "text": "..."}
-    """
+    """Proxy audio to Wispr Flow and return transcriptions + demo responses."""
     import websockets
 
     wispr_ws = None
     try:
-        # Wait for session config from client
         config_msg = await ws.receive_text()
         config_data = json.loads(config_msg)
-        logger.info(f"Session config: {config_data}")
+        logger.info(f"Wispr session config: {config_data}")
 
         language = config_data.get("language", "auto")
-        # Map "auto" to English default for Wispr (Tamil must be explicit)
         wispr_language = language if language != "auto" else "en"
 
-        # Connect to Wispr Flow with API key in query param
         api_key_encoded = WISPR_API_KEY
         if not api_key_encoded.startswith("Bearer "):
             api_key_encoded = f"Bearer {api_key_encoded}"
@@ -140,40 +295,34 @@ async def _handle_wispr_session(ws: WebSocket):
         wispr_ws = await websockets.connect(wispr_url)
         logger.info("Connected to Wispr Flow API")
 
-        # Send start/auth message
         start_msg = {
             "type": "start",
             "language": wispr_language,
             "context": {
-                "app": {
-                    "name": "Vivasayi AI",
-                    "type": "ai"
-                },
+                "app": {"name": "Vivasayi AI", "type": "ai"},
                 "dictionary_context": [
                     "Vivasayi", "விவசாயி", "paddy", "ragi", "urad", "neem",
                     "drip irrigation", "NPK", "urea", "vermicompost"
-                ]
-            }
+                ],
+            },
         }
         await wispr_ws.send(json.dumps(start_msg))
-        logger.info(f"Sent start message, language: {wispr_language}")
 
-        # Wait for auth confirmation
         auth_response = await asyncio.wait_for(wispr_ws.recv(), timeout=10.0)
         auth_data = json.loads(auth_response)
-        logger.info(f"Auth response: {auth_data}")
+        logger.info(f"Wispr Auth response: {auth_data}")
 
-        # Notify client that session is ready
         await ws.send_json({
             "type": "session.ready",
             "mode": "wispr",
+            "active_stt": "wispr",
+            "stt_label": "Wispr Flow (Cloud)",
             "wispr_configured": True,
             "key_status": "configured",
         })
 
         current_language = language
 
-        # Task to forward Wispr responses to client
         async def wispr_to_client():
             nonlocal current_language
             try:
@@ -184,19 +333,20 @@ async def _handle_wispr_session(ws: WebSocket):
                     if msg_type == "transcription":
                         is_final = data.get("is_final", False)
                         text = data.get("text", "")
-
                         if is_final:
                             await ws.send_json({
                                 "type": "transcription.final",
                                 "text": text,
                                 "language": current_language,
                                 "confidence": data.get("confidence", 0.0),
+                                "provider": "wispr",
                             })
                         else:
                             await ws.send_json({
                                 "type": "transcription.partial",
                                 "text": text,
                                 "language": current_language,
+                                "provider": "wispr",
                             })
                     elif msg_type == "error":
                         await ws.send_json({
@@ -208,68 +358,55 @@ async def _handle_wispr_session(ws: WebSocket):
             except Exception as e:
                 logger.error(f"Wispr->Client error: {e}")
 
-        # Task to forward client audio to Wispr
         async def client_to_wispr():
             nonlocal current_language
             try:
                 while True:
                     message = await ws.receive()
+                    if message["type"] == "websocket.disconnect":
+                        logger.info("Client disconnected from Wispr session")
+                        break
                     if message["type"] == "websocket.receive":
                         if "text" in message and message["text"]:
                             data = json.loads(message["text"])
                             msg_type = data.get("type", "")
 
                             if msg_type == "audio":
-                                # Client sends base64 audio chunks
                                 audio_b64 = data.get("audio", "")
                                 position = data.get("position", 0)
-                                append_msg = {
+                                await wispr_ws.send(json.dumps({
                                     "type": "append",
                                     "audio": audio_b64,
                                     "position": position,
-                                }
-                                await wispr_ws.send(json.dumps(append_msg))
-
+                                }))
                             elif msg_type == "commit":
-                                # Client signals end of audio stream
                                 total = data.get("total_packets", 0)
-                                commit_msg = {
+                                await wispr_ws.send(json.dumps({
                                     "type": "commit",
                                     "total_packets": total,
-                                }
-                                await wispr_ws.send(json.dumps(commit_msg))
-
+                                }))
                             elif msg_type == "process_command":
-                                # Generate demo response and persist interaction
                                 text = data.get("text", "")
                                 lang = data.get("language", current_language)
                                 db.log_interaction("user", text, lang, is_demo=False)
                                 response = get_demo_response(text, lang)
                                 db.log_interaction("assistant", response["text"], response["language"], is_demo=True)
+                                response["active_stt"] = "wispr"
                                 await ws.send_json(response)
-
                             elif msg_type == "language.change":
                                 current_language = data.get("language", "auto")
                                 await ws.send_json({
                                     "type": "language.changed",
                                     "language": current_language,
                                 })
-                                # Note: Wispr language change requires new session
-                                # For now, just acknowledge
-
                             elif msg_type == "session.end":
                                 break
             except WebSocketDisconnect:
-                logger.info("Client disconnected")
+                logger.info("Client disconnected from Wispr session")
             except Exception as e:
                 logger.error(f"Client->Wispr error: {e}")
 
-        # Run both tasks concurrently
-        await asyncio.gather(
-            wispr_to_client(),
-            client_to_wispr(),
-            return_exceptions=True,
-        )
+        await asyncio.gather(wispr_to_client(), client_to_wispr(), return_exceptions=True)
 
     except Exception as e:
         logger.error(f"Wispr session error: {e}")
@@ -280,26 +417,23 @@ async def _handle_wispr_session(ws: WebSocket):
     finally:
         if wispr_ws:
             await wispr_ws.close()
-        logger.info("Wispr session closed")
 
 
 async def _handle_webspeech_fallback(ws: WebSocket):
-    """Handle Web Speech API fallback mode.
-    
-    In this mode, speech recognition happens entirely in the browser.
-    The backend only receives final transcripts and returns demo responses.
-    """
+    """Handle Web Speech API fallback mode."""
     logger.info("Using Web Speech API fallback mode")
 
     try:
-        # Consume initial config
         config_msg = await ws.receive_text()
         logger.info(f"WebSpeech config: {config_msg}")
 
-        # Send ready signal with key configuration status
+        active_id, active_label, _ = resolve_stt_provider()
+
         await ws.send_json({
             "type": "session.ready",
             "mode": "webspeech",
+            "active_stt": "webspeech",
+            "stt_label": active_label,
             "wispr_configured": bool(WISPR_API_KEY),
             "key_status": "configured" if WISPR_API_KEY else "Key not set",
             "notice": "Wispr API key not set. Using Web Speech API fallback." if not WISPR_API_KEY else None,
@@ -316,6 +450,7 @@ async def _handle_webspeech_fallback(ws: WebSocket):
                 db.log_interaction("user", text, language, is_demo=False)
                 response = get_demo_response(text, language)
                 db.log_interaction("assistant", response["text"], response["language"], is_demo=True)
+                response["active_stt"] = "webspeech"
                 await ws.send_json(response)
 
             elif msg_type == "language.change":

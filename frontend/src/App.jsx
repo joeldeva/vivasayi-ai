@@ -6,7 +6,7 @@ import LanguageBadge from './components/LanguageBadge';
 import { useVoiceLoop } from './hooks/useVoiceLoop';
 
 const LANGUAGES = [
-  { code: 'auto', label: 'Auto (Tamil + English)' },
+  { code: 'auto', label: 'Auto (Tamil + English / Tanglish)' },
   { code: 'ta', label: 'தமிழ்' },
   { code: 'en', label: 'English' },
 ];
@@ -21,8 +21,14 @@ export default function App() {
     assistantText,
     currentLanguage,
     error,
+    activeStt,
+    sttLabel,
+    whisperModel,
+    isLocalDiscovered,
     wisprConfigured,
     keyStatus,
+    ttsEngineLabel,
+    detectedTamilVoice,
     start,
     stop,
     changeLanguage,
@@ -44,15 +50,16 @@ export default function App() {
   }, [isActivated, state, start, stop, handleActivate]);
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-agri-green-800 via-agri-green-700 to-agri-green-900 flex flex-col items-center justify-between px-4 py-8 select-none">
+    <div className="min-h-screen bg-gradient-to-b from-agri-green-800 via-agri-green-700 to-agri-green-900 flex flex-col items-center justify-between px-4 py-6 select-none">
       {/* Header */}
       <header className="text-center w-full max-w-sm">
         <h1 className="text-2xl font-bold text-agri-cream-100 tracking-wide">
           🌾 Vivasayi AI
         </h1>
-        <p className="text-sm text-agri-green-200 mt-1">
-          Your Agricultural Voice Assistant
+        <p className="text-xs text-agri-green-200 mt-0.5">
+          Voice Agricultural Assistant
         </p>
+
         {isActivated && (
           <div className="flex flex-col items-center gap-1.5 mt-2">
             <LanguageBadge
@@ -60,36 +67,59 @@ export default function App() {
               currentLanguage={currentLanguage}
               onChangeLanguage={changeLanguage}
             />
-            <div className="mt-1">
-              <span
-                className={`inline-flex items-center gap-1.5 text-[10px] uppercase tracking-wider font-semibold px-2.5 py-0.5 rounded-full border ${
-                  wisprConfigured
-                    ? 'bg-emerald-900/60 text-emerald-200 border-emerald-500/40'
-                    : 'bg-amber-900/50 text-amber-200 border-amber-500/40'
-                }`}
-              >
-                <span className={`w-1.5 h-1.5 rounded-full ${wisprConfigured ? 'bg-emerald-400' : 'bg-amber-400'}`} />
-                {wisprConfigured ? 'Wispr Flow Active' : 'Key not set • Web Speech Fallback'}
-              </span>
+
+            {/* Provider Badges - Honest & Accurate */}
+            <div className="flex flex-col items-center gap-1 mt-1 w-full">
+              {/* STT Provider Badge */}
+              <div className="inline-flex items-center gap-1.5 text-[10px] font-medium px-2.5 py-0.5 rounded-full border bg-agri-green-950/60 text-agri-green-200 border-agri-green-600/40 max-w-full truncate">
+                <span
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                    activeStt === 'faster-whisper'
+                      ? 'bg-emerald-400'
+                      : activeStt === 'wispr'
+                      ? 'bg-blue-400'
+                      : 'bg-amber-400'
+                  }`}
+                />
+                <span className="truncate">
+                  STT: {sttLabel}
+                  {isLocalDiscovered ? ' • Cached' : ''}
+                </span>
+              </div>
+
+              {/* TTS Voice Badge */}
+              <div className="inline-flex items-center gap-1.5 text-[9px] font-medium px-2 py-0.5 rounded-full border bg-agri-green-950/40 text-agri-cream-200/90 border-agri-green-700/30 max-w-full truncate">
+                <span className={`w-1 h-1 rounded-full shrink-0 ${detectedTamilVoice ? 'bg-emerald-400' : 'bg-yellow-400'}`} />
+                <span className="truncate">
+                  TTS: {detectedTamilVoice ? `Tamil (${detectedTamilVoice.name})` : ttsEngineLabel}
+                </span>
+              </div>
+
+              {/* Optional Wispr Key status if not configured */}
+              {!wisprConfigured && (
+                <div className="text-[9px] text-amber-300/80">
+                  Wispr Flow: Key not set (retaining Faster-Whisper / Web Speech)
+                </div>
+              )}
             </div>
           </div>
         )}
       </header>
 
       {/* Center: Orb + Status */}
-      <main className="flex-1 flex flex-col items-center justify-center w-full max-w-sm gap-6">
+      <main className="flex-1 flex flex-col items-center justify-center w-full max-w-sm gap-5 my-2">
         <VoiceOrb state={isActivated ? state : 'idle'} onClick={handleOrbClick} />
         <StatusIndicator state={isActivated ? state : 'idle'} isActivated={isActivated} />
 
         {!isActivated && (
-          <p className="text-agri-cream-200 text-center text-sm animate-pulse-slow">
-            Tap the orb to begin
+          <p className="text-agri-cream-200 text-center text-xs animate-pulse-slow">
+            Tap the orb to begin speaking
           </p>
         )}
       </main>
 
       {/* Bottom: Transcript area */}
-      <footer className="w-full max-w-sm space-y-3 min-h-[120px]">
+      <footer className="w-full max-w-sm space-y-2.5 min-h-[110px]">
         {isActivated && (
           <Transcript
             partial={partialTranscript}
@@ -100,7 +130,7 @@ export default function App() {
         )}
 
         {error && (
-          <div className="bg-red-900/50 text-red-200 text-xs rounded-lg p-3 text-center">
+          <div className="bg-red-900/50 text-red-200 text-xs rounded-lg p-2.5 text-center">
             {error}
           </div>
         )}
@@ -108,7 +138,7 @@ export default function App() {
         {/* Demo banner */}
         <div className="text-center">
           <span className="text-[10px] text-agri-green-400/60 uppercase tracking-widest">
-            Phase 1 — Voice Loop Demo
+            Hands-Free Continuous Voice Loop
           </span>
         </div>
       </footer>

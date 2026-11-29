@@ -11,11 +11,13 @@ services:
       - HOST=0.0.0.0
       - PORT=8000
       - WISPR_API_KEY=${WISPR_API_KEY:-}
-      - STT_PROVIDER=${STT_PROVIDER:-wispr}
+      - STT_PROVIDER=${STT_PROVIDER:-faster-whisper}
+      - WHISPER_MODEL_SIZE=${WHISPER_MODEL_SIZE:-tiny}
       - CORS_ORIGINS=*
       - DATABASE_PATH=/app/data/vivasayi.db
     volumes:
       - vivasayi_data:/app/data
+      - whisper_cache:/root/.cache/huggingface
 
   frontend:
     build:
@@ -31,3 +33,5 @@ services:
 volumes:
   vivasayi_data:
     name: vivasayi_data
+  whisper_cache:
+    name: whisper_cache

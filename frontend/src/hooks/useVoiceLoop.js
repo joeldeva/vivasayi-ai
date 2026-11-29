@@ -8,10 +8,13 @@ import { useSpeechSynthesis } from './useSpeechSynthesis';
  *
  * Implements:
  * - Hands-free continuous loop after initial activation
- * - Wispr Flow WebSocket streaming with Web Speech API fallback
- * - End-of-speech VAD detection
- * - Voice commands: stop, repeat, continue, change language (Tamil, English, code-mixed)
+ * - Faster-Whisper local speech recognition with discovered model reuse
+ * - Optional Wispr Flow WebSocket streaming
+ * - Configurable Web Speech API fallback
+ * - Accurate provider reporting (never misrepresents fallback)
+ * - Native Tamil TTS voice detection
  * - Anti-self-hearing: Mic muted during TTS + echo cancellation + cooldown
+ * - Spoken commands: stop, repeat, continue, change language (Tamil, English, Tanglish)
  */
 
 // Spoken command patterns in English and Tamil
@@ -56,6 +59,12 @@ export function useVoiceLoop() {
   const [assistantText, setAssistantText] = useState('');
   const [currentLanguage, setCurrentLanguage] = useState('auto'); // 'auto' | 'ta' | 'en'
   const [error, setError] = useState(null);
+
+  // Provider tracking & reporting
+  const [activeStt, setActiveStt] = useState('faster-whisper');
+  const [sttLabel, setSttLabel] = useState('Faster-Whisper (Local CPU)');
+  const [whisperModel, setWhisperModel] = useState(null);
+  const [isLocalDiscovered, setIsLocalDiscovered] = useState(false);
   const [wisprConfigured, setWisprConfigured] = useState(false);
   const [keyStatus, setKeyStatus] = useState('Key not set');
 
@@ -63,7 +72,7 @@ export function useVoiceLoop() {
   const stateRef = useRef(state);
   const langRef = useRef(currentLanguage);
   const lastResponseRef = useRef('');
-  const modeRef = useRef('wispr'); // 'wispr' or 'webspeech'
+  const modeRef = useRef('faster-whisper'); // 'faster-whisper' | 'wispr' | 'webspeech'
   const webSpeechRecognitionRef = useRef(null);
   const resumeTimerRef = useRef(null);
   const announcedKeyNotSetRef = useRef(false);
@@ -76,14 +85,19 @@ export function useVoiceLoop() {
     langRef.current = currentLanguage;
   }, [currentLanguage]);
 
-  const { speak, cancelSpeech } = useSpeechSynthesis();
+  const {
+    speak,
+    cancelSpeech,
+    detectedTamilVoice,
+    ttsEngineLabel,
+  } = useSpeechSynthesis();
 
-  // Forward audio chunks to backend WebSocket
+  // Forward audio chunks to backend WebSocket (for both faster-whisper and wispr)
   const handleAudioChunk = useCallback((base64Audio, position) => {
     if (
       wsRef.current?.readyState === WebSocket.OPEN &&
       stateRef.current === 'listening' &&
-      modeRef.current === 'wispr'
+      (modeRef.current === 'wispr' || modeRef.current === 'faster-whisper')
     ) {
       wsRef.current.send(
         JSON.stringify({
@@ -95,11 +109,14 @@ export function useVoiceLoop() {
     }
   }, []);
 
-  // End of speech detected by local VAD
+  // End of speech detected by local energy VAD
   const handleSilenceDetected = useCallback((totalPackets) => {
     if (stateRef.current !== 'listening') return;
 
-    if (wsRef.current?.readyState === WebSocket.OPEN && modeRef.current === 'wispr') {
+    if (
+      wsRef.current?.readyState === WebSocket.OPEN &&
+      (modeRef.current === 'wispr' || modeRef.current === 'faster-whisper')
+    ) {
       wsRef.current.send(
         JSON.stringify({
           type: 'commit',
@@ -128,7 +145,7 @@ export function useVoiceLoop() {
     setPartialTranscript('');
     setState('listening');
 
-    // 350ms delay to prevent mic picking up TTS trailing echo or room reverb
+    // 350ms delay to prevent mic from transcribing assistant's own voice
     resumeTimerRef.current = setTimeout(async () => {
       if (stateRef.current === 'listening') {
         if (modeRef.current === 'webspeech') {
@@ -155,12 +172,15 @@ export function useVoiceLoop() {
       recorderStop();
       stopWebSpeech();
 
-      // Clean [DEMO] tag for audio utterance if present
-      const cleanVoiceText = text.replace(/^\[DEMO\]\s*/i, '');
+      // Clean [DEMO] or [Notice] tags for audio utterance
+      const cleanVoiceText = text
+        .replace(/^\[DEMO\]\s*/i, '')
+        .replace(/^\[Notice\]\s*/i, '');
+
       const ttsLang = getSpeechSynthesisLang(lang || langRef.current);
 
       speak(cleanVoiceText, ttsLang, () => {
-        // Automatically resume listening!
+        // Automatically resume listening (unbroken conversation continuation!)
         resumeListening();
       });
     },
@@ -208,7 +228,7 @@ export function useVoiceLoop() {
       if (cmd === 'continue') {
         const prompt =
           langRef.current === 'ta'
-            ? 'நான் தயாராக உள்ளேன். உங்கள் கேள்வியைக் கேளுங்கள்.'
+            ? 'நான் தயாராக உள்ளேன். உங்கள் விவசாயக் கேள்வியைக் கேளுங்கள்.'
             : 'Listening. How can I help with your crops or farm today?';
         setAssistantText(prompt);
         speakAndResume(prompt, langRef.current);
@@ -247,7 +267,7 @@ export function useVoiceLoop() {
         return;
       }
 
-      // If regular query, send to backend for demo agricultural response
+      // Regular query: send to backend for demo agricultural response
       if (wsRef.current?.readyState === WebSocket.OPEN) {
         wsRef.current.send(
           JSON.stringify({
@@ -257,7 +277,7 @@ export function useVoiceLoop() {
           })
         );
       } else {
-        // Local fallback response if offline or disconnected
+        // Offline / fallback response
         const fallbackText =
           language === 'ta'
             ? '[DEMO] வணக்கம்! இது விவசாயி AI-ன் டெமோ பதில். பயிர் மற்றும் உரம் பற்றிய கேள்விகளுக்கு தயாராக உள்ளேன்.'
@@ -318,13 +338,11 @@ export function useVoiceLoop() {
           console.warn('WebSpeech error:', e.error);
         }
         if (stateRef.current === 'listening') {
-          // If no speech, cycle quietly
           resumeListening();
         }
       };
 
       recognition.onend = () => {
-        // If still listening and no final arrived
         if (stateRef.current === 'listening' && modeRef.current === 'webspeech') {
           resumeListening();
         }
@@ -358,7 +376,7 @@ export function useVoiceLoop() {
     }
   }
 
-  // Connect WebSocket to backend proxy
+  // Connect WebSocket to backend speech endpoint
   const connectWebSocket = useCallback(() => {
     return new Promise((resolve) => {
       const isHttps = window.location.protocol === 'https:';
@@ -379,16 +397,23 @@ export function useVoiceLoop() {
 
       ws.onmessage = (event) => {
         try {
-          const data = JSON.parse(event.data);
+          const data = jsonParse(event.data);
+          if (!data) return;
 
           switch (data.type) {
-            case 'session.ready':
-              modeRef.current = data.mode || 'wispr';
-              const isConfigured = Boolean(data.wispr_configured);
-              setWisprConfigured(isConfigured);
-              setKeyStatus(data.key_status || (isConfigured ? 'configured' : 'Key not set'));
-              resolve({ mode: modeRef.current, wisprConfigured: isConfigured });
+            case 'session.ready': {
+              const activeMode = data.mode || data.active_stt || 'faster-whisper';
+              modeRef.current = activeMode;
+              setActiveStt(activeMode);
+              setSttLabel(data.stt_label || activeMode);
+              setWisprConfigured(Boolean(data.wispr_configured));
+              setKeyStatus(data.key_status || 'Key not set');
+              if (data.whisper_model) setWhisperModel(data.whisper_model);
+              if (data.is_local !== undefined) setIsLocalDiscovered(data.is_local);
+
+              resolve(data);
               break;
+            }
 
             case 'transcription.partial':
               setPartialTranscript(data.text || '');
@@ -400,6 +425,9 @@ export function useVoiceLoop() {
                 setFinalTranscript(text);
                 setPartialTranscript('');
                 processCommandOrText(text, data.language || langRef.current);
+              } else {
+                // Empty transcript (silence/noise only), seamlessly continue listening
+                resumeListening();
               }
               break;
             }
@@ -423,11 +451,13 @@ export function useVoiceLoop() {
               break;
 
             case 'error':
-              console.warn('Backend speech error:', data.message);
-              // Fallback to Web Speech if Wispr errored
-              if (modeRef.current === 'wispr') {
+              console.warn('Backend speech engine notice:', data.message);
+              // Gracefully fall back to Web Speech if local engine or Wispr encounters an error
+              if (modeRef.current !== 'webspeech') {
                 console.info('Switching to Web Speech API fallback.');
                 modeRef.current = 'webspeech';
+                setActiveStt('webspeech');
+                setSttLabel('Web Speech API (Fallback)');
                 startWebSpeech();
               } else {
                 setError(data.message || 'Speech error');
@@ -442,18 +472,30 @@ export function useVoiceLoop() {
       ws.onerror = (e) => {
         console.warn('WebSocket connection error, activating Web Speech fallback:', e);
         modeRef.current = 'webspeech';
-        resolve('webspeech');
+        setActiveStt('webspeech');
+        setSttLabel('Web Speech API (Offline Fallback)');
+        resolve({ mode: 'webspeech', active_stt: 'webspeech', stt_label: 'Web Speech API (Fallback)' });
       };
 
       ws.onclose = () => {
-        if (stateRef.current === 'listening' && modeRef.current === 'wispr') {
+        if (stateRef.current === 'listening' && modeRef.current !== 'webspeech') {
           console.info('WS closed, falling back to Web Speech');
           modeRef.current = 'webspeech';
+          setActiveStt('webspeech');
+          setSttLabel('Web Speech API (Fallback)');
           startWebSpeech();
         }
       };
     });
-  }, [processCommandOrText, speakAndResume, recorderStop, startWebSpeech]);
+  }, [processCommandOrText, speakAndResume, recorderStop, startWebSpeech, resumeListening]);
+
+  function jsonParse(str) {
+    try {
+      return JSON.parse(str);
+    } catch {
+      return null;
+    }
+  }
 
   // Main start handler triggered by user tapping the orb
   const start = useCallback(async () => {
@@ -463,17 +505,17 @@ export function useVoiceLoop() {
     setAssistantText('');
 
     try {
-      const sessionInfo = await connectWebSocket();
-      const mode = typeof sessionInfo === 'object' ? sessionInfo.mode : sessionInfo;
-      const isConfigured = typeof sessionInfo === 'object' ? sessionInfo.wisprConfigured : false;
+      const sessionData = await connectWebSocket();
+      const mode = sessionData?.mode || modeRef.current;
+      const isWisprConfigured = Boolean(sessionData?.wispr_configured);
 
-      // If Wispr API key is not configured, announce "Key not set" gracefully on first activation
-      if (!isConfigured && !announcedKeyNotSetRef.current) {
+      // If Wispr Flow was specifically requested but key not set, announce once
+      if (sessionData?.active_stt === 'webspeech' && !isWisprConfigured && !announcedKeyNotSetRef.current) {
         announcedKeyNotSetRef.current = true;
         const announcement =
           langRef.current === 'ta'
             ? 'விஸ்பர் சாவி அமைக்கப்படவில்லை. இணைய பேச்சு முறை இயங்குகிறது.'
-            : 'Wispr API key not set. Using Web Speech API fallback.';
+            : 'Wispr API key not set. Web Speech fallback active.';
         setAssistantText(`[Notice] ${announcement}`);
         speakAndResume(announcement, langRef.current);
         return;
@@ -488,8 +530,9 @@ export function useVoiceLoop() {
       }
     } catch (err) {
       console.error('Failed to start voice loop:', err);
-      // Fallback
       modeRef.current = 'webspeech';
+      setActiveStt('webspeech');
+      setSttLabel('Web Speech API (Fallback)');
       setState('listening');
       startWebSpeech();
     }
@@ -533,8 +576,14 @@ export function useVoiceLoop() {
     assistantText,
     currentLanguage,
     error,
+    activeStt,
+    sttLabel,
+    whisperModel,
+    isLocalDiscovered,
     wisprConfigured,
     keyStatus,
+    ttsEngineLabel,
+    detectedTamilVoice,
     start,
     stop,
     changeLanguage,
