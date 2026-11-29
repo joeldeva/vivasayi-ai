@@ -1,0 +1,36 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    font-family: 'Inter', 'Noto Sans Tamil', sans-serif;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+@layer components {
+  .orb-ring {
+    @apply absolute rounded-full border-2 border-agri-green-400/30;
+    animation: orb-ring-expand 2s ease-out infinite;
+  }
+
+  .orb-ring-delay-1 {
+    animation-delay: 0.6s;
+  }
+
+  .orb-ring-delay-2 {
+    animation-delay: 1.2s;
+  }
+}
+
+@keyframes orb-ring-expand {
+  0% {
+    transform: scale(1);
+    opacity: 0.6;
+  }
+  100% {
+    transform: scale(2.5);
+    opacity: 0;
+  }
+}
