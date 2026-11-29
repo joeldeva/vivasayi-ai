@@ -22,8 +22,8 @@ This document tracks implementation status, verification results, and acceptance
 | **Demo Responses** | ✅ Completed | Clearly labelled `[DEMO]` responses in English and Tamil; no premature features |
 | **Server-Side API Key** | ✅ Completed | Kept exclusively in `backend/.env` and `main.py`, never sent to browser |
 | **Documentation & Config** | ✅ Completed | `.env.example`, `README.md`, `AGENTS.md`, and `PROGRESS.md` created |
-| **Git Initialization** | 🔄 In Progress | Repository to be initialized and committed |
-| **Install & Run Verification** | 🔄 In Progress | Dependencies installation, test run, and error fixing |
+| **Git Initialization** | ✅ Completed | Repository initialized and committed with clean master branch |
+| **Install & Run Verification** | ✅ Completed | Backend and frontend running; WebSocket proxy, HTTP endpoints, and fallback verified |
 
 ---
 
@@ -33,11 +33,14 @@ This document tracks implementation status, verification results, and acceptance
 - [x] Frontend component and hook linkage verification
 - [x] WebSocket proxy handshake logic verification
 - [x] Spoken command regex matching (English & Tamil)
-- [ ] Backend dependency installation (`pip install`)
-- [ ] Frontend dependency installation (`npm install`)
-- [ ] Frontend build verification (`npm run build`)
-- [ ] FastAPI backend launch & health check (`/health`)
-- [ ] Git commit of clean initial state
+- [x] Backend dependency installation (`pip install -r requirements.txt`)
+- [x] Frontend dependency installation (`npm install`)
+- [x] Frontend build verification (`npm run build` completed in 4.33s with 0 errors)
+- [x] FastAPI backend launch & health check (`GET http://localhost:8000/health` $\rightarrow$ 200 OK)
+- [x] Vite development server launch (`GET http://localhost:5173` $\rightarrow$ 200 OK)
+- [x] Vite reverse proxy check (`GET http://localhost:5173/api/health` $\rightarrow$ 200 OK)
+- [x] Vite WebSocket proxy check (`ws://localhost:5173/ws/speech` $\rightarrow$ `session.ready` + demo response)
+- [x] Git commit of clean initial state (`76f639d`)
 
 ---
 
@@ -48,3 +51,4 @@ This document tracks implementation status, verification results, and acceptance
 - **Frontend Build:** Built mobile-first UI with `VoiceOrb`, `Transcript`, `StatusIndicator`, `LanguageBadge`, `useAudioRecorder`, `useSpeechSynthesis`, and `useVoiceLoop`.
 - **Anti-Self-Hearing:** Incorporated WebRTC AEC + audio node detachment during TTS + post-speech 350ms cooldown.
 - **Documentation:** Created `.env.example`, `README.md`, `AGENTS.md`, and `PROGRESS.md`.
+- **Test Run:** Ran both backend and frontend servers in background; tested `/health`, `/config`, and `/ws/speech` WebSocket with bidirectional traffic in English and Tamil.
