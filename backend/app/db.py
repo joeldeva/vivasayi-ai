@@ -36,6 +36,27 @@ def init_db():
                     updated_at TEXT NOT NULL
                 )
             """)
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS financial_transactions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    timestamp TEXT NOT NULL,
+                    type TEXT NOT NULL,
+                    amount REAL NOT NULL,
+                    category TEXT NOT NULL,
+                    crop TEXT,
+                    quantity TEXT,
+                    notes TEXT
+                )
+            """)
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS farm_activities (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    timestamp TEXT NOT NULL,
+                    activity TEXT NOT NULL,
+                    crop TEXT,
+                    details TEXT
+                )
+            """)
             conn.commit()
         logger.info(f"Database initialized successfully at {DB_PATH}")
     except Exception as e:
@@ -79,3 +100,122 @@ def get_recent_interactions(limit: int = 20):
     except Exception as e:
         logger.warning(f"Could not fetch interactions: {e}")
         return []
+
+
+def record_transaction(tx_type: str, amount: float, category: str, crop: str = None, quantity: str = None, notes: str = None) -> dict:
+    """Record a financial transaction (expense or sale) into persistent storage."""
+    try:
+        now = datetime.utcnow().isoformat()
+        with sqlite3.connect(DB_PATH) as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                INSERT INTO financial_transactions (timestamp, type, amount, category, crop, quantity, notes)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (now, tx_type.lower(), float(amount), category, crop, quantity, notes),
+            )
+            tx_id = cursor.lastrowid
+            conn.commit()
+            return {
+                "id": tx_id,
+                "timestamp": now,
+                "type": tx_type.lower(),
+                "amount": float(amount),
+                "category": category,
+                "crop": crop,
+                "quantity": quantity,
+                "notes": notes,
+                "status": "recorded",
+            }
+    except Exception as e:
+        logger.error(f"Failed to record financial transaction: {e}")
+        raise
+
+
+def get_financial_summary(days: int = 30) -> dict:
+    """Retrieve financial summary for the specified time range."""
+    try:
+        with sqlite3.connect(DB_PATH) as conn:
+            conn.row_factory = sqlite3.Row
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT type, SUM(amount) as total, COUNT(*) as count
+                FROM financial_transactions
+                GROUP BY type
+                """
+            )
+            rows = cursor.fetchall()
+            summary = {"total_sales": 0.0, "total_expenses": 0.0, "net_profit": 0.0, "transaction_count": 0, "recent_transactions": []}
+            for row in rows:
+                if row["type"] == "sale":
+                    summary["total_sales"] = float(row["total"] or 0.0)
+                elif row["type"] == "expense":
+                    summary["total_expenses"] = float(row["total"] or 0.0)
+                summary["transaction_count"] += int(row["count"] or 0)
+            summary["net_profit"] = summary["total_sales"] - summary["total_expenses"]
+
+            cursor.execute(
+                """
+                SELECT id, timestamp, type, amount, category, crop, quantity, notes
+                FROM financial_transactions
+                ORDER BY id DESC
+                LIMIT 5
+                """
+            )
+            summary["recent_transactions"] = [dict(r) for r in cursor.fetchall()]
+            return summary
+    except Exception as e:
+        logger.warning(f"Failed to fetch financial summary: {e}")
+        return {"total_sales": 0.0, "total_expenses": 0.0, "net_profit": 0.0, "transaction_count": 0, "recent_transactions": [], "error": str(e)}
+
+
+def log_farm_activity(activity: str, crop: str = None, details: str = None) -> dict:
+    """Log an agronomic farm activity (spraying, sowing, harvest, weeding)."""
+    try:
+        now = datetime.utcnow().isoformat()
+        with sqlite3.connect(DB_PATH) as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                INSERT INTO farm_activities (timestamp, activity, crop, details)
+                VALUES (?, ?, ?, ?)
+                """,
+                (now, activity, crop, details),
+            )
+            act_id = cursor.lastrowid
+            conn.commit()
+            return {
+                "id": act_id,
+                "timestamp": now,
+                "activity": activity,
+                "crop": crop,
+                "details": details,
+                "status": "logged",
+            }
+    except Exception as e:
+        logger.error(f"Failed to log farm activity: {e}")
+        raise
+
+
+def get_recent_farm_activities(limit: int = 5) -> list:
+    """Retrieve recent farm activities from persistent storage."""
+    try:
+        with sqlite3.connect(DB_PATH) as conn:
+            conn.row_factory = sqlite3.Row
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT id, timestamp, activity, crop, details
+                FROM farm_activities
+                ORDER BY id DESC
+                LIMIT ?
+                """,
+                (limit,),
+            )
+            return [dict(r) for r in cursor.fetchall()]
+    except Exception as e:
+        logger.warning(f"Could not fetch farm activities: {e}")
+        return []
+

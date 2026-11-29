@@ -1,0 +1,310 @@
+import React from 'react';
+
+export default function AgriculturalCard({ card, pendingConfirmation = false }) {
+  if (!card || !card.data) return null;
+
+  const { type, title, badge, data } = card;
+
+  return (
+    <div className="w-full bg-agri-green-950/70 backdrop-blur-md border border-agri-green-600/40 rounded-2xl p-4 shadow-xl text-agri-cream-100 transition-all duration-300 animate-fadeIn">
+      {/* Card Header */}
+      <div className="flex items-center justify-between pb-2 border-b border-agri-green-700/40 mb-3">
+        <h3 className="text-xs font-bold text-agri-cream-100 tracking-wide flex items-center gap-1.5 truncate">
+          {type === 'weather' && '🌤️'}
+          {type === 'market_price' && '📈'}
+          {type === 'fertilizer_calc' && '🌱'}
+          {type === 'yield_calc' && '🌾'}
+          {type === 'water_calc' && '💧'}
+          {type === 'crop_info' && '🌿'}
+          {type === 'financial_transaction' && '💰'}
+          {type === 'confirmation_request' && '⚠️'}
+          {type === 'financial_summary' && '📊'}
+          {type === 'clarification' && '❓'}
+          {type === 'cancelled' && '🛑'}
+          {type === 'help' && '🌾'}
+          <span className="truncate">{title}</span>
+        </h3>
+        {badge && (
+          <span
+            className={`text-[9px] font-semibold px-2 py-0.5 rounded-full uppercase tracking-wider shrink-0 ${
+              pendingConfirmation || type === 'confirmation_request'
+                ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 animate-pulse'
+                : 'bg-agri-green-800/80 text-agri-green-200 border border-agri-green-600/50'
+            }`}
+          >
+            {badge}
+          </span>
+        )}
+      </div>
+
+      {/* Weather Card */}
+      {type === 'weather' && (
+        <div className="space-y-2.5 text-xs">
+          <div className="flex items-center justify-between bg-agri-green-900/40 p-2.5 rounded-xl">
+            <div>
+              <div className="text-2xl font-bold text-amber-200">
+                {Math.round(data.temperature)}°C
+              </div>
+              <div className="text-[11px] text-agri-cream-200/80 font-medium">
+                {data.weather_desc_ta} ({data.weather_desc_en})
+              </div>
+            </div>
+            <div className="text-right space-y-0.5 text-[11px] text-agri-green-200">
+              <div>🌧️ மழை வாய்ப்பு: <span className="font-semibold text-agri-cream-100">{data.rain_probability}%</span></div>
+              <div>💧 ஈரப்பதம்: <span className="font-semibold text-agri-cream-100">{data.humidity}%</span></div>
+              <div>💨 காற்று: <span className="font-semibold text-agri-cream-100">{data.wind_speed} km/h</span></div>
+            </div>
+          </div>
+
+          {/* Agricultural Advisory */}
+          <div className="bg-agri-green-900/60 border border-agri-green-700/50 rounded-xl p-2.5">
+            <span className="text-[10px] uppercase font-bold text-emerald-300 tracking-wider block mb-0.5">
+              💡 விவசாய வழிகாட்டுதல் (Advisory):
+            </span>
+            <p className="text-[11px] text-agri-cream-100 leading-snug">
+              {data.advisory_ta}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Market Price Card */}
+      {type === 'market_price' && (
+        <div className="space-y-2.5 text-xs">
+          <div className="bg-agri-green-900/40 p-3 rounded-xl flex items-center justify-between">
+            <div>
+              <div className="text-[10px] uppercase text-agri-green-300/80 font-medium">
+                {data.mandi_ta}
+              </div>
+              <div className="text-xl font-bold text-amber-200 mt-0.5">
+                ₹{data.modal_price?.toLocaleString()}
+                <span className="text-xs font-normal text-agri-cream-200/70 ml-1">
+                  / {data.unit_ta}
+                </span>
+              </div>
+              <div className="text-[10px] text-agri-cream-200/80 mt-0.5">
+                வரம்பு: ₹{data.min_price?.toLocaleString()} - ₹{data.max_price?.toLocaleString()}
+              </div>
+            </div>
+
+            <div className="text-right">
+              <span
+                className={`inline-block px-2 py-1 rounded-lg text-[10px] font-bold ${
+                  data.trend === 'up'
+                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                    : data.trend === 'stable'
+                    ? 'bg-blue-500/20 text-blue-300 border border-blue-500/40'
+                    : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                }`}
+              >
+                {data.trend === 'up' ? '▲ விலை உயர்வு' : data.trend === 'stable' ? '● சீரான விலை' : '▼ விலை குறைவு'}
+              </span>
+            </div>
+          </div>
+
+          <div className="bg-agri-green-900/60 border border-agri-green-700/50 rounded-xl p-2.5">
+            <p className="text-[11px] text-agri-cream-100 leading-snug">
+              {data.advisory_ta}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Fertilizer Dosage Calculator Card */}
+      {type === 'fertilizer_calc' && (
+        <div className="space-y-2.5 text-xs">
+          <div className="text-[11px] text-agri-green-200">
+            பயிர்: <span className="font-bold text-agri-cream-100">{data.crop_ta} ({data.crop})</span> • பரப்பளவு: <span className="font-bold text-agri-cream-100">{data.acreage} ஏக்கர்</span>
+          </div>
+
+          {/* Dosage Chips */}
+          <div className="grid grid-cols-3 gap-2">
+            <div className="bg-agri-green-900/70 border border-agri-green-700/40 p-2 rounded-xl text-center">
+              <div className="text-[10px] uppercase text-agri-green-300">யூரியா (Urea)</div>
+              <div className="text-base font-bold text-amber-200 mt-0.5">{data.urea_kg} <span className="text-[10px] font-normal">kg</span></div>
+            </div>
+            <div className="bg-agri-green-900/70 border border-agri-green-700/40 p-2 rounded-xl text-center">
+              <div className="text-[10px] uppercase text-agri-green-300">DAP</div>
+              <div className="text-base font-bold text-amber-200 mt-0.5">{data.dap_kg} <span className="text-[10px] font-normal">kg</span></div>
+            </div>
+            <div className="bg-agri-green-900/70 border border-agri-green-700/40 p-2 rounded-xl text-center">
+              <div className="text-[10px] uppercase text-agri-green-300">பொட்டாஷ் (MOP)</div>
+              <div className="text-base font-bold text-amber-200 mt-0.5">{data.mop_kg} <span className="text-[10px] font-normal">kg</span></div>
+            </div>
+          </div>
+
+          {/* Application Schedule */}
+          <div className="bg-agri-green-900/60 border border-agri-green-700/50 rounded-xl p-2.5">
+            <span className="text-[10px] uppercase font-bold text-emerald-300 tracking-wider block mb-0.5">
+              📅 உரம் இடும் அட்டவணை:
+            </span>
+            <p className="text-[11px] text-agri-cream-100 leading-snug">
+              {data.schedule_ta}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Yield Estimate Card */}
+      {type === 'yield_calc' && (
+        <div className="space-y-2 text-xs">
+          <div className="bg-agri-green-900/40 p-3 rounded-xl text-center">
+            <div className="text-[11px] text-agri-green-300 font-medium">எதிர்பார்க்கப்படும் விளைச்சல்</div>
+            <div className="text-xl font-bold text-amber-200 mt-1">{data.estimate_ta}</div>
+            <div className="text-[10px] text-agri-cream-200/70 mt-0.5">{data.crop} ({data.acreage} Acres)</div>
+          </div>
+        </div>
+      )}
+
+      {/* Water Requirement Card */}
+      {type === 'water_calc' && (
+        <div className="space-y-2 text-xs">
+          <div className="bg-agri-green-900/40 p-3 rounded-xl flex items-center justify-between">
+            <div>
+              <div className="text-[10px] uppercase text-agri-green-300">தினசரி நீர் தேவை</div>
+              <div className="text-lg font-bold text-amber-200">{data.daily_liters?.toLocaleString()} லிட்டர்</div>
+            </div>
+            <div className="text-right">
+              <div className="text-[10px] uppercase text-agri-green-300">{data.pump_hp} HP மோட்டார்</div>
+              <div className="text-base font-bold text-emerald-300">{data.pumping_hours} மணி நேரம்</div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Crop Agronomy / Pest & Disease Card */}
+      {type === 'crop_info' && (
+        <div className="space-y-2.5 text-xs">
+          <div className="text-[11px] text-agri-green-200 font-medium">
+            பயிர்: <span className="font-bold text-agri-cream-100">{data.crop_ta} ({data.crop})</span> • {data.topic}
+          </div>
+
+          {data.pests && data.pests.length > 0 && (
+            <div className="space-y-2">
+              {data.pests.map((p, idx) => (
+                <div key={idx} className="bg-agri-green-900/50 border border-agri-green-700/40 rounded-xl p-2.5 space-y-1">
+                  <div className="font-bold text-amber-200 text-[11px]">{p.name}</div>
+                  <div className="text-[10px] text-agri-cream-200/80">அறிகுறி: {p.symptoms}</div>
+                  <div className="text-[10px] text-emerald-300">🌱 இயற்கை தீர்வு: {p.organic_solution}</div>
+                  {p.chemical_solution && (
+                    <div className="text-[10px] text-blue-300">🧪 வேதியியல் தீர்வு: {p.chemical_solution}</div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {data.seasons_ta && (
+            <div className="bg-agri-green-900/60 border border-agri-green-700/50 rounded-xl p-2.5">
+              <span className="text-[10px] uppercase font-bold text-emerald-300 tracking-wider block mb-0.5">
+                🌱 விதைப்பு பட்டங்கள்:
+              </span>
+              <p className="text-[11px] text-agri-cream-100">{data.seasons_ta}</p>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Financial Confirmation Request Card */}
+      {type === 'confirmation_request' && (
+        <div className="space-y-2.5 text-xs">
+          <div className="bg-amber-500/10 border border-amber-500/30 p-3 rounded-xl space-y-1.5">
+            <div className="text-[11px] text-amber-200 font-bold flex items-center gap-1.5">
+              <span>⚠️ உறுதிப்படுத்தல் தேவை (Confirmation Required)</span>
+            </div>
+            <div className="text-xl font-bold text-agri-cream-100">
+              ₹{Number(data.amount)?.toLocaleString()}
+              <span className="text-xs font-normal text-amber-200 ml-1.5 uppercase">
+                ({data.type === 'sale' ? 'விற்பனை / Sale' : 'செலவு / Expense'})
+              </span>
+            </div>
+            {data.crop && (
+              <div className="text-[11px] text-agri-cream-200/90">
+                பயிர்: <span className="font-semibold text-agri-cream-100">{data.crop}</span>
+                {data.quantity ? ` • அளவு: ${data.quantity}` : ''}
+              </div>
+            )}
+            <div className="pt-2 border-t border-amber-500/20 text-[11px] font-semibold text-amber-300">
+              🗣️ வாய்மொழியாக உறுதிப்படுத்தவும்: <span className="underline">"ஆம் / சரி"</span> அல்லது <span className="underline">"வேண்டாம் / ரத்து"</span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Financial Transaction Recorded Card */}
+      {type === 'financial_transaction' && (
+        <div className="space-y-2 text-xs">
+          <div className="bg-emerald-500/10 border border-emerald-500/30 p-3 rounded-xl flex items-center justify-between">
+            <div>
+              <div className="text-[10px] uppercase text-emerald-300 font-bold">பதிவு செய்யப்பட்டது ✓</div>
+              <div className="text-lg font-bold text-agri-cream-100 mt-0.5">
+                ₹{Number(data.amount)?.toLocaleString()}
+              </div>
+              <div className="text-[10px] text-agri-cream-200/80">
+                {data.type === 'sale' ? 'பயிர் விற்பனை' : 'செலவு'} {data.crop ? `(${data.crop})` : ''}
+              </div>
+            </div>
+            <div className="text-right text-[10px] text-agri-green-300">
+              ID #{data.id}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Financial Summary Card */}
+      {type === 'financial_summary' && (
+        <div className="space-y-2 text-xs">
+          <div className="grid grid-cols-3 gap-2">
+            <div className="bg-agri-green-900/60 p-2 rounded-xl text-center">
+              <div className="text-[10px] uppercase text-emerald-300">விற்பனை</div>
+              <div className="text-sm font-bold text-agri-cream-100">₹{Math.round(data.total_sales)?.toLocaleString()}</div>
+            </div>
+            <div className="bg-agri-green-900/60 p-2 rounded-xl text-center">
+              <div className="text-[10px] uppercase text-amber-300">செலவு</div>
+              <div className="text-sm font-bold text-agri-cream-100">₹{Math.round(data.total_expenses)?.toLocaleString()}</div>
+            </div>
+            <div className="bg-agri-green-900/60 p-2 rounded-xl text-center">
+              <div className="text-[10px] uppercase text-blue-300">நிகர லாபம்</div>
+              <div className="text-sm font-bold text-emerald-300">₹{Math.round(data.net_profit)?.toLocaleString()}</div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Clarification Needed Card */}
+      {type === 'clarification' && (
+        <div className="bg-amber-500/10 border border-amber-500/30 p-2.5 rounded-xl text-xs space-y-1">
+          <div className="text-[10px] font-bold text-amber-300 uppercase tracking-wider">
+            கூடுதல் தகவல் தேவை (Missing Parameter)
+          </div>
+          <p className="text-[11px] text-agri-cream-100 leading-snug">
+            {data.prompt}
+          </p>
+        </div>
+      )}
+
+      {/* Cancelled Card */}
+      {type === 'cancelled' && (
+        <div className="bg-red-500/10 border border-red-500/30 p-2.5 rounded-xl text-xs">
+          <div className="text-[11px] text-red-300 font-semibold">
+            {data.message}
+          </div>
+        </div>
+      )}
+
+      {/* Help / Capabilities Card */}
+      {type === 'help' && data.capabilities && (
+        <div className="space-y-1.5 text-xs">
+          <div className="grid grid-cols-1 gap-1.5">
+            {data.capabilities.map((cap, i) => (
+              <div key={i} className="bg-agri-green-900/50 border border-agri-green-700/30 p-2 rounded-lg flex items-center justify-between">
+                <span className="font-semibold text-agri-cream-100 text-[11px]">{cap.title}</span>
+                <span className="text-[10px] text-agri-green-300 italic truncate ml-2">"{cap.example}"</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

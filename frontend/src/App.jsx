@@ -3,6 +3,7 @@ import VoiceOrb from './components/VoiceOrb';
 import Transcript from './components/Transcript';
 import StatusIndicator from './components/StatusIndicator';
 import LanguageBadge from './components/LanguageBadge';
+import AgriculturalCard from './components/AgriculturalCard';
 import { useVoiceLoop } from './hooks/useVoiceLoop';
 
 const LANGUAGES = [
@@ -29,6 +30,9 @@ export default function App() {
     keyStatus,
     ttsEngineLabel,
     detectedTamilVoice,
+    currentCard,
+    pendingConfirmation,
+    providerInfo,
     start,
     stop,
     changeLanguage,
@@ -95,6 +99,14 @@ export default function App() {
                 </span>
               </div>
 
+              {/* NLU & Backend Tool Engine Badge */}
+              {providerInfo?.nlu && (
+                <div className="inline-flex items-center gap-1.5 text-[9px] font-medium px-2 py-0.5 rounded-full border bg-agri-green-950/40 text-emerald-300 border-agri-green-700/30 max-w-full truncate">
+                  <span className="w-1 h-1 rounded-full bg-emerald-400 shrink-0" />
+                  <span className="truncate">NLU: {providerInfo.nlu}</span>
+                </div>
+              )}
+
               {/* Optional Wispr Key status if not configured */}
               {!wisprConfigured && (
                 <div className="text-[9px] text-amber-300/80">
@@ -118,8 +130,21 @@ export default function App() {
         )}
       </main>
 
-      {/* Bottom: Transcript area */}
+      {/* Bottom: Agricultural Cards & Transcript */}
       <footer className="w-full max-w-sm space-y-2.5 min-h-[110px]">
+        {/* Pending Financial Confirmation Voice Banner */}
+        {isActivated && pendingConfirmation && (
+          <div className="bg-amber-500/20 border border-amber-400/60 rounded-xl p-2.5 text-center text-xs text-amber-200 animate-pulse font-medium shadow-lg">
+            🗣️ வாய்மொழி உறுதிப்படுத்தல்: <span className="font-bold underline">"ஆம் / சரி"</span> அல்லது <span className="font-bold underline">"வேண்டாம்"</span> என்று சொல்லுங்கள்
+          </div>
+        )}
+
+        {/* Structured UI Response Card */}
+        {isActivated && currentCard && (
+          <AgriculturalCard card={currentCard} pendingConfirmation={pendingConfirmation} />
+        )}
+
+        {/* Spoken Transcript */}
         {isActivated && (
           <Transcript
             partial={partialTranscript}

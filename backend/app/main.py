@@ -12,6 +12,14 @@ from dotenv import load_dotenv
 
 from . import db
 from . import whisper_engine
+from .tools.registry import registry, ToolExecutionResult
+from .llm_engine import (
+    SessionContext,
+    extract_intent_with_llm,
+    synthesize_spoken_response,
+    check_ollama_status,
+    OLLAMA_MODEL,
+)
 
 load_dotenv()
 
@@ -78,22 +86,138 @@ app.add_middleware(
 )
 
 
-# -- Demo response generator --
-DEMO_RESPONSES = {
-    "ta": "வணக்கம்! இது விவசாயி AI-ன் டெமோ பதில். உங்கள் விவசாய உதவியாளர் இங்கே தயாராக உள்ளார்.",
-    "en": "Hello! This is a demo response from Vivasayi AI. Your agricultural assistant is ready to help you with crop advice, weather updates, and market prices.",
-    "auto": "Hello! This is a demo response from Vivasayi AI. Unga vivasaaya udhaviyaalar thayaaraaga irukkaar.",
-}
+# -- Agricultural Tool & Intent Execution Engine --
+async def execute_farmer_command(
+    text: str,
+    language: str,
+    context: SessionContext,
+    active_stt_id: str,
+    active_stt_label: str,
+) -> Dict[str, Any]:
+    """
+    Modular execution pipeline:
+    1. Log user speech into persistent SQLite DB.
+    2. Extract intent and parameters using local LLM / NLU engine.
+    3. If confirmation is received for a pending financial action -> execute or cancel.
+    4. Otherwise, execute validated backend tool via ToolRegistry with strict schemas.
+    5. Spoken clarification if required parameters are missing.
+    6. Confirmation gate before financial writes.
+    7. Synthesize spoken response in user's language (Tamil / English).
+    8. Return typed UI card protocol. The LLM never invents tool results!
+    """
+    lang = language if language in ["ta", "en"] else ("ta" if any('\u0b80' <= c <= '\u0bff' for c in text) else "en")
+    context.active_language = lang
 
+    # Log user utterance to DB volume
+    db.log_interaction("user", text, lang, is_demo=False)
 
-def get_demo_response(text: str, language: str = "en") -> dict:
-    """Generate a clearly labelled demo response."""
-    lang = language if language in DEMO_RESPONSES else "en"
+    # 1. Intent & parameter extraction
+    nlu_result = await extract_intent_with_llm(text, context)
+    logger.info(f"NLU Result: intent={nlu_result.intent}, tool={nlu_result.tool_name}, args={nlu_result.arguments}, provider={nlu_result.provider}")
+
+    # 2. Handle two-step confirmation for pending actions
+    if nlu_result.is_confirmation_response and context.pending_action:
+        action = context.pending_action
+        if nlu_result.confirmation_action == "confirm":
+            tool_name = action["tool_name"]
+            args = action["arguments"]
+            logger.info(f"User confirmed pending action: {tool_name} with args {args}")
+            tool_result = await registry.execute(tool_name, args, confirmed=True, language=lang)
+            context.clear_pending_action()
+        else:
+            logger.info("User cancelled pending financial action")
+            context.clear_pending_action()
+            tool_result = ToolExecutionResult(
+                tool_name=action["tool_name"],
+                category="database",
+                success=True,
+                status="cancelled",
+                spoken_text_ta="பதிவு ரத்து செய்யப்பட்டது. உங்கள் கணக்கில் மாற்றம் எதுவும் செய்யப்படவில்லை.",
+                spoken_text_en="Transaction cancelled. No changes were made to your accounts.",
+                ui_card={
+                    "type": "cancelled",
+                    "title": "ரத்து செய்யப்பட்டது (Action Cancelled)",
+                    "badge": "CANCELLED",
+                    "data": {"message": "Transaction was not recorded upon user request."},
+                },
+            )
+
+    # 3. Tool execution via Registry
+    elif nlu_result.tool_name:
+        # Contextual updates
+        if nlu_result.arguments.get("crop"):
+            context.update_crop(nlu_result.arguments["crop"])
+        if nlu_result.arguments.get("district"):
+            context.update_district(nlu_result.arguments["district"])
+
+        # Execute validated tool
+        tool_result = await registry.execute(
+            nlu_result.tool_name,
+            nlu_result.arguments,
+            confirmed=False,
+            language=lang,
+        )
+
+        # Store pending action if tool requires confirmation
+        if tool_result.status == "needs_confirmation":
+            context.pending_action = tool_result.pending_action
+        else:
+            context.clear_pending_action()
+
+    # 4. Unknown intent or general query
+    else:
+        context.clear_pending_action()
+        spoken_ta = "வணக்கம்! வானிலை, உர பரிந்துரை, காய்கறி சந்தை விலை, விளைச்சல் அல்லது வரவு-செலவு கணக்கு பற்றி கேட்கலாம்."
+        spoken_en = "Hello! You can ask me about weather, fertilizer dosage, mandi market prices, yield estimate, or farm accounts."
+        tool_result = ToolExecutionResult(
+            tool_name="assistant_help",
+            category="general",
+            success=True,
+            status="help",
+            spoken_text_ta=spoken_ta,
+            spoken_text_en=spoken_en,
+            ui_card={
+                "type": "help",
+                "title": "விவசாயி AI (Vivasayi AI Assistant)",
+                "badge": "VOICE CAPABILITIES",
+                "data": {
+                    "capabilities": [
+                        {"title": "வானிலை (Weather)", "example": "தஞ்சாவூர்ல மழை வருமா?"},
+                        {"title": "சந்தை விலை (Mandi Price)", "example": "ஒட்டன்சத்திரம் தக்காளி விலை என்ன?"},
+                        {"title": "உர பரிந்துரை (Fertilizer)", "example": "2 ஏக்கர் நெல்லுக்கு உரம் எவ்வளவு?"},
+                        {"title": "பயிர் பாதுகாப்பு (Crop Pest)", "example": "நெல் குருத்து பூச்சிக்கு என்ன மருந்து?"},
+                        {"title": "கணக்கு பதிவு (Accounts)", "example": "10 மூட்டை நெல் 15000 ரூபாய்க்கு வித்தேன்"},
+                    ]
+                },
+            },
+        )
+
+    # 5. Synthesize spoken voice response based on verified tool facts
+    voice_text = synthesize_spoken_response(tool_result, language=lang)
+
+    # Log assistant response to DB volume
+    db.log_interaction("assistant", voice_text, lang, is_demo=False)
+
     return {
         "type": "assistant.response",
-        "text": f"[DEMO] {DEMO_RESPONSES[lang]}",
+        "text": voice_text,
         "language": lang,
-        "is_demo": True,
+        "intent": nlu_result.intent,
+        "tool_call": {
+            "name": tool_result.tool_name,
+            "status": tool_result.status,
+            "arguments": nlu_result.arguments,
+            "error": tool_result.error,
+        },
+        "ui_card": tool_result.ui_card,
+        "pending_confirmation": bool(context.pending_action),
+        "active_stt": active_stt_id,
+        "provider_info": {
+            "stt": active_stt_label,
+            "nlu": nlu_result.provider,
+            "tool": tool_result.tool_name,
+        },
+        "is_demo": False,
     }
 
 
@@ -101,6 +225,7 @@ def get_demo_response(text: str, language: str = "en") -> dict:
 @app.get("/health")
 async def health():
     active_id, active_label, details = resolve_stt_provider()
+    ollama_ok, _ = await check_ollama_status()
     return {
         "status": "ok",
         "stt_provider": STT_PROVIDER,
@@ -110,13 +235,17 @@ async def health():
         "key_status": "configured" if WISPR_API_KEY else "Key not set",
         "faster_whisper_available": whisper_engine.is_available(),
         "whisper_details": details,
+        "ollama_available": ollama_ok,
+        "active_llm_model": OLLAMA_MODEL if ollama_ok else "Rule-Engine Fallback",
+        "registered_tools_count": len(registry.get_all_tools()),
     }
 
 
 @app.get("/config")
 async def get_config():
-    """Return client-safe configuration with real active provider data."""
+    """Return client-safe configuration with real active provider data and tools schema."""
     active_id, active_label, details = resolve_stt_provider()
+    ollama_ok, _ = await check_ollama_status()
     return {
         "stt_provider": STT_PROVIDER,
         "active_stt": active_id,
@@ -126,7 +255,30 @@ async def get_config():
         "supported_languages": ["en", "ta", "auto"],
         "default_language": "auto",
         "faster_whisper_info": details if active_id == "faster-whisper" else None,
+        "ollama_available": ollama_ok,
+        "active_llm": f"Ollama ({OLLAMA_MODEL})" if ollama_ok else "Deterministic Rule-Based NLU",
+        "tools": [
+            {
+                "name": t.name,
+                "category": t.category,
+                "description": t.description,
+                "requires_confirmation": t.requires_confirmation,
+            }
+            for t in registry.get_all_tools()
+        ],
     }
+
+
+@app.get("/tools")
+async def get_tools():
+    """List all registered backend tools with their parameters and confirmation requirements."""
+    return {"tools": [t.to_json_schema() for t in registry.get_all_tools()]}
+
+
+@app.get("/transactions")
+async def get_transactions(days: int = 30):
+    """Retrieve financial transactions summary from SQLite persistence."""
+    return db.get_financial_summary(days=days)
 
 
 @app.get("/interactions")
@@ -153,10 +305,11 @@ async def websocket_speech(ws: WebSocket):
 
 
 async def _handle_faster_whisper_session(ws: WebSocket, details: Dict[str, Any]):
-    """Handle speech recognition locally using faster-whisper."""
+    """Handle speech recognition locally using faster-whisper and execute modular agricultural tools."""
     logger.info("Starting faster-whisper local speech session")
     audio_buffer = bytearray()
     current_language = "auto"
+    session_context = SessionContext()
 
     try:
         # 1. Receive session config from client
@@ -241,13 +394,16 @@ async def _handle_faster_whisper_session(ws: WebSocket, details: Dict[str, Any])
                         audio_buffer.clear()
 
                     elif msg_type == "process_command":
-                        # Spoken query command processing
+                        # Spoken query command processing through modular tool-calling architecture
                         text = data.get("text", "")
                         lang = data.get("language", current_language)
-                        db.log_interaction("user", text, lang, is_demo=False)
-                        response = get_demo_response(text, lang)
-                        db.log_interaction("assistant", response["text"], response["language"], is_demo=True)
-                        response["active_stt"] = "faster-whisper"
+                        response = await execute_farmer_command(
+                            text=text,
+                            language=lang,
+                            context=session_context,
+                            active_stt_id="faster-whisper",
+                            active_stt_label=display_label,
+                        )
                         await ws.send_json(response)
 
                     elif msg_type == "language.change":
@@ -322,6 +478,7 @@ async def _handle_wispr_session(ws: WebSocket):
         })
 
         current_language = language
+        session_context = SessionContext()
 
         async def wispr_to_client():
             nonlocal current_language
@@ -388,10 +545,13 @@ async def _handle_wispr_session(ws: WebSocket):
                             elif msg_type == "process_command":
                                 text = data.get("text", "")
                                 lang = data.get("language", current_language)
-                                db.log_interaction("user", text, lang, is_demo=False)
-                                response = get_demo_response(text, lang)
-                                db.log_interaction("assistant", response["text"], response["language"], is_demo=True)
-                                response["active_stt"] = "wispr"
+                                response = await execute_farmer_command(
+                                    text=text,
+                                    language=lang,
+                                    context=session_context,
+                                    active_stt_id="wispr",
+                                    active_stt_label="Wispr Flow (Cloud)",
+                                )
                                 await ws.send_json(response)
                             elif msg_type == "language.change":
                                 current_language = data.get("language", "auto")
@@ -420,8 +580,9 @@ async def _handle_wispr_session(ws: WebSocket):
 
 
 async def _handle_webspeech_fallback(ws: WebSocket):
-    """Handle Web Speech API fallback mode."""
+    """Handle Web Speech API fallback mode and execute modular agricultural tools."""
     logger.info("Using Web Speech API fallback mode")
+    session_context = SessionContext()
 
     try:
         config_msg = await ws.receive_text()
@@ -447,10 +608,13 @@ async def _handle_webspeech_fallback(ws: WebSocket):
             if msg_type == "process_command":
                 text = data.get("text", "")
                 language = data.get("language", "en")
-                db.log_interaction("user", text, language, is_demo=False)
-                response = get_demo_response(text, language)
-                db.log_interaction("assistant", response["text"], response["language"], is_demo=True)
-                response["active_stt"] = "webspeech"
+                response = await execute_farmer_command(
+                    text=text,
+                    language=language,
+                    context=session_context,
+                    active_stt_id="webspeech",
+                    active_stt_label=active_label,
+                )
                 await ws.send_json(response)
 
             elif msg_type == "language.change":

@@ -23,6 +23,18 @@ This document tracks implementation status, verification results, and acceptance
 | **Resilient Startup / No Crashes** | ✅ Completed | Missing API keys will never crash the server; tested startup without keys |
 | **Database Volume Persistence** | ✅ Completed | SQLite database persisted via Docker volume `vivasayi_data` mounted at `/app/data/vivasayi.db`; stores interaction logs |
 | **Model Cache Volume Persistence** | ✅ Completed | Docker volume `whisper_cache` mounted at `/root/.cache/huggingface` to persist downloaded models |
+| **Modular Tool Registry** | ✅ Completed | Created `backend/app/tools/registry.py` with `ToolRegistry` supporting strict JSON/Pydantic parameter schemas, type coercion, and execution validation |
+| **Decoupled LLM Intent & NLU Engine** | ✅ Completed | Built `backend/app/llm_engine.py` using local LLM (Ollama `qwen3.5:4b`) strictly for intent recognition and parameter extraction with zero-config semantic rule fallback |
+| **Never Let LLM Invent Tool Facts** | ✅ Completed | The LLM never hallucinates or invents tool data; verified backend Python tools compute and fetch actual facts |
+| **Two-Step Confirmation for Financial Writes** | ✅ Completed | Financial mutations (`record_financial_transaction`) gate on spoken confirmation ("சரி/ஆம்" vs "வேண்டாம்/ரத்து"); never writes to DB without farmer consent |
+| **Spoken Clarification & Graceful Errors** | ✅ Completed | Missing required parameters trigger spoken clarification in Tamil/English; graceful error explanations prevent crashes |
+| **Conversation Context Tracking** | ✅ Completed | `SessionContext` maintains active language, last referenced crop, district, and pending confirmation actions across turns |
+| **Database Operations Tool** | ✅ Completed | SQLite financial transactions (`financial_transactions` table) and farm activities (`farm_activities` table) persisted in `vivasayi_data` volume |
+| **Agronomic Calculations Tool** | ✅ Completed | TNAU fertilizer calculator (Urea, DAP, MOP dosage per acre), yield estimator, and irrigation water/pump requirement |
+| **Live Weather Tool (Open-Meteo)** | ✅ Completed | Real Open-Meteo meteorological API integration (no API key required) mapping 15 Tamil Nadu districts to temperature, humidity, rain chance, and spray advisory |
+| **Mandi Market Data Tool** | ✅ Completed | Real Agmarknet/regulated mandi market rates (Min, Max, Modal prices) for Paddy, Tomato, Onion, Turmeric, Cotton, Banana in TN mandis |
+| **Crop Agronomy Retrieval Tool** | ✅ Completed | Agronomic guide for pest/disease remedies (organic and chemical), sowing seasons (pattam), and irrigation management |
+| **Structured UI Response Protocol** | ✅ Completed | WebSocket response protocol sending typed `ui_card` payloads; frontend renders responsive green/cream cards alongside voice orb |
 | **Permanent Storage in AGENTS.md** | ✅ Completed | Mandatory requirements permanently recorded in `AGENTS.md` |
 
 ---
@@ -37,26 +49,37 @@ This document tracks implementation status, verification results, and acceptance
 - [x] Spoken command regex matching (English & Tamil)
 - [x] Backend dependency installation (`pip install -r requirements.txt`)
 - [x] Frontend dependency installation (`npm install`)
-- [x] Frontend build verification (`npm run build` completed in 2.02s with 0 errors)
+- [x] Frontend build verification (`npm run build` completed in 1.35s with 0 errors)
 - [x] Zero `.env` files confirmed (`Test-Path .env` and `Test-Path backend/.env` both False)
 - [x] `docker compose up --build -d` execution succeeded with exit code 0
 - [x] `vivasayi-backend` container running on `0.0.0.0:8000` with faster-whisper
 - [x] `vivasayi-frontend` container running on `0.0.0.0:5173`
 - [x] Main application screen loads successfully (`GET http://localhost:5173` $\rightarrow$ 200 OK, HTML loaded)
-- [x] Backend health endpoint verified (`GET http://localhost:8000/health` $\rightarrow$ `{"status":"ok","active_stt":"faster-whisper"}`)
+- [x] Backend health endpoint verified (`GET http://localhost:8000/health` $\rightarrow$ `{"status":"ok","registered_tools_count":10}`)
 - [x] Nginx reverse proxy to API verified (`GET http://localhost:5173/api/health` $\rightarrow$ 200 OK)
-- [x] WebSocket through Nginx reverse proxy verified (`ws://localhost:5173/ws/speech` $\rightarrow$ faster-whisper session ready + demo response)
-- [x] Honest active provider badge display verified (`Faster-Whisper (Local CPU)`)
+- [x] Registered tools endpoint verified (`GET http://localhost:8000/tools` $\rightarrow$ 10 tools returned)
+- [x] Unit test suite passed (`tests/test_tools_and_architecture.py` ran 8 tests in 1.13s with 0 errors)
+- [x] Real-time Open-Meteo weather live retrieval verified in container
+- [x] Mandi market prices verified for Tamil Nadu markets
+- [x] TNAU fertilizer calculation verified
+- [x] Two-step financial confirmation flow verified via live WebSocket
+- [x] Database volume persistence verified for financial records (`GET http://localhost:8000/transactions`)
+- [x] Honest active provider badge display verified
 - [x] Native Tamil TTS voice scanning verified in frontend
-- [x] Database volume persistence verified (`GET http://localhost:8000/interactions` $\rightarrow$ interactions logged in `/app/data/vivasayi.db`)
 - [x] Clean WebSocket disconnect handling verified without uncaught exceptions
 
 ---
 
 ## 📝 Recent Activity Log
 
-- **Faster-Whisper Integration:** Built `backend/app/whisper_engine.py` with automatic local model discovery, pre-warming, PCM audio float32 normalization, and Silero VAD filtering.
-- **Provider Resolution & Truthful Reporting:** Implemented `resolve_stt_provider()` in `backend/app/main.py`; updated frontend `App.jsx` and `useVoiceLoop.js` to report actual active providers.
-- **Tamil Voice Detection:** Updated `useSpeechSynthesis.js` to scan browser voices for native Tamil TTS and select it for Tamil speech output.
-- **Docker & Volume Updates:** Added `libgomp1` to `backend/Dockerfile` for CTranslate2; added `whisper_cache` volume to `compose.yaml`.
+- **Modular Tool Architecture:** Implemented `ToolRegistry` with strict parameter schemas, type validation, and execution isolation in `backend/app/tools/registry.py`.
+- **5 Validated Tool Suites:**
+  - `backend/app/tools/db_ops.py`: Financial transactions and farm diary with SQLite volume persistence.
+  - `backend/app/tools/calculations.py`: TNAU fertilizer NPK calculator, yield estimator, and irrigation water calculator.
+  - `backend/app/tools/weather.py`: Live Open-Meteo meteorological API with Tamil Nadu district mapping and farming advisories.
+  - `backend/app/tools/market_data.py`: Mandi price rates and trends for Oddanchatram, Koyambedu, Thanjavur, Erode, etc.
+  - `backend/app/tools/crop_retrieval.py`: TNAU agronomic guidelines for crop pest/disease remedies and sowing seasons.
+- **Local LLM & NLU Engine:** Built `backend/app/llm_engine.py` connecting to Ollama (`qwen3.5:4b`) strictly for intent recognition and parameter extraction, backed by deterministic `SemanticRuleExtractor` for zero-config fallback.
+- **Two-Step Financial Confirmation Gate:** Gated financial writes (`record_financial_transaction`) on explicit farmer spoken confirmation ("சரி/ஆம்" vs "வேண்டாம்/ரத்து") with full voice-only support.
+- **Structured UI Response Protocol:** Built `AgriculturalCard.jsx` displaying tailored cards for weather, mandi prices, fertilizer chips, crop guides, and confirmation requests.
 - **Docker Compose Verification:** Verified zero-config build and launch without `.env` file; confirmed health, WebSocket, and main screen loading.

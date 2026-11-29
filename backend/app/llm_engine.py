@@ -1,0 +1,437 @@
+import os
+import re
+import json
+import logging
+from typing import Dict, Any, Optional, List, Tuple
+import httpx
+from pydantic import BaseModel
+
+from .tools.registry import registry, ToolExecutionResult
+
+logger = logging.getLogger("vivasayi.llm")
+
+OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://host.docker.internal:11434" if os.path.exists("/.dockerenv") else "http://localhost:11434")
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen3.5:4b")
+LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "4.0"))
+
+
+class SessionContext(BaseModel):
+    session_id: str = "default"
+    last_crop: Optional[str] = None
+    last_district: Optional[str] = "Thanjavur"
+    pending_action: Optional[Dict[str, Any]] = None  # Two-step confirmation for financial writes
+    active_language: str = "ta"
+    history: List[Dict[str, str]] = []
+
+    def update_crop(self, crop: Optional[str]):
+        if crop:
+            self.last_crop = crop
+
+    def update_district(self, district: Optional[str]):
+        if district:
+            self.last_district = district
+
+    def clear_pending_action(self):
+        self.pending_action = None
+
+
+class IntentExtractionResult(BaseModel):
+    intent: str
+    tool_name: Optional[str] = None
+    arguments: Dict[str, Any] = {}
+    is_confirmation_response: bool = False
+    confirmation_action: Optional[str] = None  # "confirm" | "cancel"
+    confidence: float = 1.0
+    provider: str = "rule_engine"  # "ollama" or "rule_engine"
+    raw_response: Optional[str] = None
+
+
+# -- Number words in Tamil to digits --
+TAMIL_NUMBERS = {
+    "ஒன்று": 1, "ஒரு": 1, "இரண்டு": 2, "ரெண்டு": 2, "மூன்று": 3, "மூணு": 3,
+    "நான்கு": 4, "நாலு": 4, "ஐந்து": 5, "அஞ்சு": 5, "ஆறு": 6, "ஏழு": 7,
+    "எட்டு": 8, "ஒன்பது": 9, "பத்து": 10, "இருபது": 20, "ஐம்பது": 50, "நூறு": 100,
+    "ஆயிரம்": 1000,
+}
+
+
+def _extract_amount(text: str) -> Optional[float]:
+    """Extract financial currency amount from utterance."""
+    # Check for direct digits like 15000, 15,000, 2500.50
+    m = re.search(r'(?:₹|rs\.?|inr|ரூபாய்|ரூ\.?)?\s*(\d+(?:,\d+)*(?:\.\d+)?)\s*(?:₹|rs\.?|inr|ரூபாய்|ரூ\.?|ஆயிரம்)?', text, re.I)
+    if m:
+        num_str = m.group(1).replace(",", "")
+        try:
+            val = float(num_str)
+            # If followed by 'ஆயிரம்' (thousand)
+            if "ஆயிரம்" in text and val < 1000:
+                val *= 1000
+            if "லட்சம்" in text:
+                val *= 100000
+            return val
+        except ValueError:
+            pass
+    return None
+
+
+def _extract_acreage(text: str) -> Optional[float]:
+    """Extract land acreage from utterance."""
+    # Look for digits before acre / ஏக்கர்
+    m = re.search(r'(\d+(?:\.\d+)?)\s*(?:acre|acres|ஏக்கர்|ஏக்)', text, re.I)
+    if m:
+        try:
+            return float(m.group(1))
+        except ValueError:
+            pass
+    # Tamil words like ஒரு ஏக்கர், இரண்டு ஏக்கர்
+    for word, num in TAMIL_NUMBERS.items():
+        if f"{word} ஏக்கர்" in text:
+            return float(num)
+    if "அரை ஏக்கர்" in text or "half acre" in text.lower():
+        return 0.5
+    if "கால் ஏக்கர்" in text or "quarter acre" in text.lower():
+        return 0.25
+    return None
+
+
+def _extract_crop(text: str, context: SessionContext) -> Optional[str]:
+    """Extract crop name from text or fallback to session context."""
+    t = text.lower()
+    if any(k in t for k in ["நெல்", "அரிசி", "paddy", "rice"]):
+        return "paddy"
+    if any(k in t for k in ["தக்காளி", "tomato"]):
+        return "tomato"
+    if any(k in t for k in ["வெங்காயம்", "சின்ன வெங்காயம்", "onion", "shallot"]):
+        return "onion"
+    if any(k in t for k in ["மஞ்சள்", "turmeric"]):
+        return "turmeric"
+    if any(k in t for k in ["கரும்பு", "sugarcane"]):
+        return "sugarcane"
+    if any(k in t for k in ["பருத்தி", "cotton"]):
+        return "cotton"
+    if any(k in t for k in ["வாழை", "banana"]):
+        return "banana"
+    # Fallback to session context if available
+    return context.last_crop
+
+
+def _extract_district(text: str, context: SessionContext) -> str:
+    """Extract Tamil Nadu district from text or fallback to context."""
+    t = text.lower()
+    from .tools.weather import DISTRICT_COORDINATES
+    for key, info in DISTRICT_COORDINATES.items():
+        if key in t or info["name_ta"] in text or info["name_en"].lower() in t:
+            return info["name_en"]
+    return context.last_district or "Thanjavur"
+
+
+class SemanticRuleExtractor:
+    """
+    Deterministic semantic NLU intent & parameter parser for Tamil, English, and Tanglish.
+    Operates with zero latency and requires zero configuration.
+    """
+    @staticmethod
+    def parse(text: str, context: SessionContext) -> IntentExtractionResult:
+        t = text.strip().lower()
+
+        # Helper matching functions that work across Tamil Unicode and English
+        def has_any(keywords: List[str]) -> bool:
+            return any(k.lower() in t for k in keywords)
+
+        # 1. Check for confirmation responses when an action is pending!
+        if context.pending_action:
+            if has_any(["ஆம்", "சரி", "சேமி", "பதிவு செய்", "ஆமாம்", "yes", "confirm", "proceed", "save", "yeah", "yup", "ok", "okay"]):
+                return IntentExtractionResult(
+                    intent="confirmation_response",
+                    is_confirmation_response=True,
+                    confirmation_action="confirm",
+                    provider="rule_engine",
+                )
+            if has_any(["வேண்டாம்", "ரத்து", "நில்", "நிறுத்து", "தவறு", "no", "cancel", "stop", "don't", "dont", "abort", "nah"]):
+                return IntentExtractionResult(
+                    intent="confirmation_response",
+                    is_confirmation_response=True,
+                    confirmation_action="cancel",
+                    provider="rule_engine",
+                )
+
+        # 2. Financial writes (sale or expense) -> requires confirmation!
+        # Sale patterns: வித்தேன், விற்றேன், விற்பனை, sold, sale
+        if has_any(["வித்தேன்", "விற்றேன்", "விற்பனை", "விற்று", "sold", "sale", "selling"]):
+            amount = _extract_amount(text)
+            crop = _extract_crop(text, context)
+            qty_match = re.search(r'(\d+\s*(?:மூட்டை|bags?|கிலோ|kg|டன்|tons?|குவிண்டால்|quintals?))', text, re.I)
+            qty = qty_match.group(1) if qty_match else None
+
+            args = {"tx_type": "sale"}
+            if amount is not None:
+                args["amount"] = amount
+            if crop:
+                args["crop"] = crop
+            if qty:
+                args["quantity"] = qty
+
+            return IntentExtractionResult(
+                intent="record_financial_transaction",
+                tool_name="record_financial_transaction",
+                arguments=args,
+                provider="rule_engine",
+            )
+
+        # Expense patterns: வாங்கினேன், செலவு, வாங்கியது, bought, purchased, expense, spent
+        if has_any(["வாங்கினேன்", "வாங்கியது", "செலவு", "செலவழித்தேன்", "bought", "purchased", "expense", "spent", "cost"]):
+            amount = _extract_amount(text)
+            crop = _extract_crop(text, context)
+            args = {"tx_type": "expense"}
+            if amount is not None:
+                args["amount"] = amount
+            if crop:
+                args["crop"] = crop
+
+            category = "general"
+            if has_any(["உரம்", "fertilizer", "யூரியா", "dap"]):
+                category = "fertilizer"
+            elif has_any(["விதை", "seed"]):
+                category = "seeds"
+            elif has_any(["மருந்து", "பூச்சிக்கொல்லி", "pesticide"]):
+                category = "pesticide"
+            elif has_any(["கூலி", "ஆள் கூலி", "labor", "labour"]):
+                category = "labor"
+            args["category"] = category
+
+            return IntentExtractionResult(
+                intent="record_financial_transaction",
+                tool_name="record_financial_transaction",
+                arguments=args,
+                provider="rule_engine",
+            )
+
+        # 3. Financial summary (profit, loss, accounts, summary)
+        if has_any(["லாபம்", "நஷ்டம்", "கணக்கு", "வரவு செலவு", "மிச்சம்", "profit", "loss", "financial summary", "accounts", "balance"]):
+            return IntentExtractionResult(
+                intent="get_financial_summary",
+                tool_name="get_financial_summary",
+                arguments={"days": 30},
+                provider="rule_engine",
+            )
+
+        # 4. Fertilizer calculations: உரம், யூரியா, டிஏபி, பொட்டாஷ், fertilizer, urea, dap, npk, dosage
+        if has_any(["உரம்", "யூரியா", "டிஏபி", "பொட்டாஷ்", "fertilizer", "urea", "dap", "potash", "mop", "dosage"]):
+            crop = _extract_crop(text, context)
+            acreage = _extract_acreage(text)
+            args = {}
+            if crop:
+                args["crop"] = crop
+            if acreage is not None:
+                args["acreage"] = acreage
+
+            return IntentExtractionResult(
+                intent="calculate_fertilizer",
+                tool_name="calculate_fertilizer",
+                arguments=args,
+                provider="rule_engine",
+            )
+
+        # 5. Weather queries: மழை, வானிலை, வெயில், காற்று, weather, rain, temperature, forecast
+        if has_any(["மழை", "வானிலை", "வெயில்", "காற்று", "புயல்", "weather", "rain", "temperature", "forecast", "climate"]):
+            dist = _extract_district(text, context)
+            return IntentExtractionResult(
+                intent="get_weather",
+                tool_name="get_weather",
+                arguments={"district": dist},
+                provider="rule_engine",
+            )
+
+        # 6. Market prices: விலை, ரேட், சந்தை, மார்க்கெட், price, rate, mandi, market
+        if has_any(["விலை", "ரேட்", "சந்தை", "மார்க்கெட்", "விற்பனை விலை", "price", "rate", "mandi", "market", "rates"]):
+            crop = _extract_crop(text, context)
+            args = {}
+            if crop:
+                args["crop"] = crop
+            for m_key in ["oddanchatram", "ஒட்டன்சத்திரம்", "koyambedu", "கோயம்பேடு", "madurai", "மதுரை", "erode", "ஈரோடு"]:
+                if m_key in t:
+                    args["market"] = m_key
+                    break
+
+            return IntentExtractionResult(
+                intent="get_market_prices",
+                tool_name="get_market_prices",
+                arguments=args,
+                provider="rule_engine",
+            )
+
+        # 7. Yield estimates: விளைச்சல், மகசூல், yield, harvest, estimate
+        if has_any(["விளைச்சல்", "மகசூல்", "yield", "harvest estimate", "bags per acre"]):
+            crop = _extract_crop(text, context)
+            acreage = _extract_acreage(text)
+            args = {}
+            if crop:
+                args["crop"] = crop
+            if acreage is not None:
+                args["acreage"] = acreage
+            return IntentExtractionResult(
+                intent="calculate_yield_estimate",
+                tool_name="calculate_yield_estimate",
+                arguments=args,
+                provider="rule_engine",
+            )
+
+        # 8. Irrigation water requirement: தண்ணீர், பாசனம், நீர், water, irrigation
+        if has_any(["பாசனம்", "தண்ணீர் தேவை", "நீர் தேவை", "water requirement", "irrigation"]):
+            crop = _extract_crop(text, context)
+            acreage = _extract_acreage(text)
+            args = {}
+            if crop:
+                args["crop"] = crop
+            if acreage is not None:
+                args["acreage"] = acreage
+            return IntentExtractionResult(
+                intent="calculate_water_requirement",
+                tool_name="calculate_water_requirement",
+                arguments=args,
+                provider="rule_engine",
+            )
+
+        # 9. Farm diary logging: தெளித்தேன், உழுதேன், நட்டேன், sprayed, weeded, planted, activities
+        if has_any(["தெளித்தேன்", "உழுதேன்", "நட்டேன்", "களையெடுத்தேன்", "sprayed", "weeded", "planted", "plowed"]):
+            crop = _extract_crop(text, context)
+            return IntentExtractionResult(
+                intent="log_farm_activity",
+                tool_name="log_farm_activity",
+                arguments={"activity": text, "crop": crop},
+                provider="rule_engine",
+            )
+
+        # 10. Crop agronomic info: நோய், பூச்சி, மருந்து, பட்டம், pest, disease, remedy, season, pattam
+        if has_any(["நோய்", "பூச்சி", "மருந்து", "பட்டம்", "விதைப்பு", "தடுப்பு", "pest", "disease", "remedy", "season", "pattam", "sowing"]):
+            crop = _extract_crop(text, context)
+            topic = "pest_disease" if has_any(["நோய்", "பூச்சி", "மருந்து", "pest", "disease"]) else "sowing_season"
+            args = {"topic": topic}
+            if crop:
+                args["crop"] = crop
+            return IntentExtractionResult(
+                intent="get_crop_info",
+                tool_name="get_crop_info",
+                arguments=args,
+                provider="rule_engine",
+            )
+
+        # Default fallback
+        crop = _extract_crop(text, context)
+        if crop:
+            return IntentExtractionResult(
+                intent="get_crop_info",
+                tool_name="get_crop_info",
+                arguments={"crop": crop, "topic": "general"},
+                provider="rule_engine",
+            )
+
+        # Unknown intent
+        return IntentExtractionResult(
+            intent="unknown",
+            tool_name=None,
+            arguments={},
+            provider="rule_engine",
+        )
+
+
+async def check_ollama_status() -> Tuple[bool, Optional[str]]:
+    """Check if local Ollama daemon is active and responsive."""
+    try:
+        async with httpx.AsyncClient(timeout=1.0) as client:
+            resp = await client.get(f"{OLLAMA_BASE_URL}/api/tags")
+            if resp.status_code == 200:
+                data = resp.json()
+                models = [m.get("name") for m in data.get("models", [])]
+                return True, models[0] if models else None
+    except Exception:
+        pass
+    return False, None
+
+
+async def extract_intent_with_llm(
+    text: str,
+    context: SessionContext,
+) -> IntentExtractionResult:
+    """
+    Extract user intent and parameters using local Ollama LLM,
+    with zero-config fallback to SemanticRuleExtractor.
+    NEVER allows the LLM to invent tool results!
+    """
+    # 1. Quick check for confirmation response if an action is pending
+    if context.pending_action:
+        # Rule check handles confirmations instantaneously and accurately
+        res = SemanticRuleExtractor.parse(text, context)
+        if res.is_confirmation_response:
+            return res
+
+    # 2. Try Ollama LLM if available
+    is_available, _ = await check_ollama_status()
+    if is_available:
+        try:
+            tools_schema = registry.get_llm_tools_schema()
+            system_prompt = (
+                "You are the NLU intent and parameter parser for Vivasayi AI, an agricultural voice assistant in Tamil Nadu.\n"
+                "Your ONLY job is to identify the user's intent and extract tool parameters from their utterance.\n"
+                "You must NOT execute the tool or invent the answer yourself.\n"
+                "Respond ONLY with a valid JSON object matching this schema:\n"
+                "{\n"
+                '  "intent": "<tool_name_or_unknown>",\n'
+                '  "tool_name": "<tool_name_or_null>",\n'
+                '  "arguments": { ... }\n'
+                "}\n\n"
+                f"Available tools:\n{json.dumps(tools_schema, indent=2)}\n\n"
+                f"Context: last_crop='{context.last_crop}', last_district='{context.last_district}'"
+            )
+
+            prompt = f"User speech transcript: '{text}'"
+
+            async with httpx.AsyncClient(timeout=LLM_TIMEOUT) as client:
+                resp = await client.post(
+                    f"{OLLAMA_BASE_URL}/api/chat",
+                    json={
+                        "model": OLLAMA_MODEL,
+                        "messages": [
+                            {"role": "system", "content": system_prompt},
+                            {"role": "user", "content": prompt},
+                        ],
+                        "stream": False,
+                        "format": "json",
+                        "options": {"temperature": 0.1, "num_predict": 128},
+                    },
+                )
+
+                if resp.status_code == 200:
+                    result_json = resp.json()
+                    content = result_json.get("message", {}).get("content", "").strip()
+                    parsed = json.loads(content)
+                    tool_name = parsed.get("tool_name") or parsed.get("intent")
+                    if tool_name and registry.get_tool(tool_name):
+                        logger.info(f"Ollama recognized tool: {tool_name} with args: {parsed.get('arguments')}")
+                        return IntentExtractionResult(
+                            intent=tool_name,
+                            tool_name=tool_name,
+                            arguments=parsed.get("arguments", {}),
+                            provider=f"Ollama ({OLLAMA_MODEL})",
+                            raw_response=content,
+                        )
+        except Exception as e:
+            logger.warning(f"Ollama inference notice ({e}). Falling back to SemanticRuleExtractor.")
+
+    # 3. Resilient Zero-Config Rule Fallback
+    logger.info("Using SemanticRuleExtractor (Zero-Config Fallback)")
+    return SemanticRuleExtractor.parse(text, context)
+
+
+def synthesize_spoken_response(
+    tool_result: ToolExecutionResult,
+    language: str = "ta",
+) -> str:
+    """
+    Synthesize natural voice response in Tamil or English based strictly on validated tool results.
+    The LLM never invents data; voice text is guaranteed to match the backend facts.
+    """
+    if language == "ta":
+        return tool_result.spoken_text_ta or "உங்கள் கோரிக்கை நிறைவேற்றப்பட்டது."
+    else:
+        return tool_result.spoken_text_en or "Your request has been processed."

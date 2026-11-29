@@ -67,6 +67,9 @@ export function useVoiceLoop() {
   const [isLocalDiscovered, setIsLocalDiscovered] = useState(false);
   const [wisprConfigured, setWisprConfigured] = useState(false);
   const [keyStatus, setKeyStatus] = useState('Key not set');
+  const [currentCard, setCurrentCard] = useState(null);
+  const [pendingConfirmation, setPendingConfirmation] = useState(false);
+  const [providerInfo, setProviderInfo] = useState(null);
 
   const wsRef = useRef(null);
   const stateRef = useRef(state);
@@ -442,6 +445,13 @@ export function useVoiceLoop() {
             case 'assistant.response':
               setAssistantText(data.text || '');
               lastResponseRef.current = data.text || '';
+              if (data.ui_card) {
+                setCurrentCard(data.ui_card);
+              }
+              setPendingConfirmation(Boolean(data.pending_confirmation));
+              if (data.provider_info) {
+                setProviderInfo(data.provider_info);
+              }
               speakAndResume(data.text || '', data.language || langRef.current);
               break;
 
@@ -584,6 +594,9 @@ export function useVoiceLoop() {
     keyStatus,
     ttsEngineLabel,
     detectedTamilVoice,
+    currentCard,
+    pendingConfirmation,
+    providerInfo,
     start,
     stop,
     changeLanguage,
