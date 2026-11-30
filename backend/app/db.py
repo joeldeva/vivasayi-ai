@@ -1,8 +1,10 @@
 import os
+import json
 import sqlite3
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import Optional, Dict, Any
 
 logger = logging.getLogger("vivasayi.db")
 
@@ -55,6 +57,19 @@ def init_db():
                     activity TEXT NOT NULL,
                     crop TEXT,
                     details TEXT
+                )
+            """)
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS weather_cache (
+                    location_key TEXT PRIMARY KEY,
+                    resolved_name TEXT NOT NULL,
+                    resolved_name_ta TEXT NOT NULL,
+                    district TEXT,
+                    state TEXT,
+                    latitude REAL NOT NULL,
+                    longitude REAL NOT NULL,
+                    cached_at TEXT NOT NULL,
+                    data_json TEXT NOT NULL
                 )
             """)
             conn.commit()
@@ -218,4 +233,101 @@ def get_recent_farm_activities(limit: int = 5) -> list:
     except Exception as e:
         logger.warning(f"Could not fetch farm activities: {e}")
         return []
+
+
+def save_weather_cache(
+    location_key: str,
+    resolved_name: str,
+    resolved_name_ta: str,
+    district: str,
+    state: str,
+    latitude: float,
+    longitude: float,
+    data: dict,
+    cached_at: Optional[str] = None,
+) -> None:
+    """Store timestamped weather forecast in SQLite cache."""
+    try:
+        now_iso = cached_at or datetime.now(timezone.utc).isoformat()
+        data_str = json.dumps(data, ensure_ascii=False)
+        with sqlite3.connect(DB_PATH) as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                INSERT OR REPLACE INTO weather_cache
+                (location_key, resolved_name, resolved_name_ta, district, state, latitude, longitude, cached_at, data_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    location_key.lower().strip(),
+                    resolved_name,
+                    resolved_name_ta,
+                    district,
+                    state,
+                    float(latitude),
+                    float(longitude),
+                    now_iso,
+                    data_str,
+                ),
+            )
+            conn.commit()
+    except Exception as e:
+        logger.warning(f"Could not save weather cache for {location_key}: {e}")
+
+
+def get_weather_cache(
+    location_key: str,
+    max_age_seconds: int = 1800,  # 30 minutes TTL
+) -> Optional[Dict[str, Any]]:
+    """
+    Retrieve cached weather data from SQLite.
+    Returns dict with parsed JSON, cached_at timestamp, age_seconds, and is_stale boolean.
+    Distinguishes live/fresh cache from stale cache.
+    """
+    try:
+        with sqlite3.connect(DB_PATH) as conn:
+            conn.row_factory = sqlite3.Row
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT location_key, resolved_name, resolved_name_ta, district, state, latitude, longitude, cached_at, data_json
+                FROM weather_cache
+                WHERE location_key = ?
+                """,
+                (location_key.lower().strip(),),
+            )
+            row = cursor.fetchone()
+            if not row:
+                return None
+
+            cached_at_str = row["cached_at"]
+            try:
+                cached_time = datetime.fromisoformat(cached_at_str)
+                if cached_time.tzinfo is None:
+                    cached_time = cached_time.replace(tzinfo=timezone.utc)
+                now_utc = datetime.now(timezone.utc)
+                age_seconds = (now_utc - cached_time).total_seconds()
+            except Exception:
+                age_seconds = 999999
+
+            is_stale = age_seconds > max_age_seconds
+            data = json.loads(row["data_json"])
+
+            return {
+                "location_key": row["location_key"],
+                "resolved_name": row["resolved_name"],
+                "resolved_name_ta": row["resolved_name_ta"],
+                "district": row["district"],
+                "state": row["state"],
+                "latitude": row["latitude"],
+                "longitude": row["longitude"],
+                "cached_at": cached_at_str,
+                "age_seconds": int(age_seconds),
+                "age_minutes": int(age_seconds // 60),
+                "is_stale": is_stale,
+                "data": data,
+            }
+    except Exception as e:
+        logger.warning(f"Could not read weather cache for {location_key}: {e}")
+        return None
 

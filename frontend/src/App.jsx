@@ -77,13 +77,12 @@ export default function App() {
               {/* STT Provider Badge */}
               <div className="inline-flex items-center gap-1.5 text-[10px] font-medium px-2.5 py-0.5 rounded-full border bg-agri-green-950/60 text-agri-green-200 border-agri-green-600/40 max-w-full truncate">
                 <span
-                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                    activeStt === 'faster-whisper'
-                      ? 'bg-emerald-400'
-                      : activeStt === 'wispr'
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${activeStt === 'faster-whisper'
+                    ? 'bg-emerald-400'
+                    : activeStt === 'wispr'
                       ? 'bg-blue-400'
                       : 'bg-amber-400'
-                  }`}
+                    }`}
                 />
                 <span className="truncate">
                   STT: {sttLabel}

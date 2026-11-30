@@ -41,31 +41,130 @@ export default function AgriculturalCard({ card, pendingConfirmation = false }) 
       {/* Weather Card */}
       {type === 'weather' && (
         <div className="space-y-2.5 text-xs">
-          <div className="flex items-center justify-between bg-agri-green-900/40 p-2.5 rounded-xl">
-            <div>
-              <div className="text-2xl font-bold text-amber-200">
-                {Math.round(data.temperature)}°C
-              </div>
-              <div className="text-[11px] text-agri-cream-200/80 font-medium">
-                {data.weather_desc_ta} ({data.weather_desc_en})
+          {/* Stale vs Live Banner */}
+          {data.is_stale ? (
+            <div className="bg-amber-500/20 border border-amber-500/40 rounded-lg px-2.5 py-1.5 flex items-center justify-between text-[10px] text-amber-200">
+              <span className="font-semibold flex items-center gap-1">
+                ⚠️ பழைய வானிலை (Stale Cache)
+              </span>
+              <span className="opacity-80">{data.source_badge}</span>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between text-[10px] text-agri-green-300 px-1">
+              <span className="font-semibold">
+                📍 {data.location_name_ta || data.location_name} {data.district ? `(${data.district})` : ''}
+              </span>
+              {data.cached_at && (
+                <span className="text-[9px] text-agri-green-400">
+                  {data.is_live ? '🟢 Live Forecast' : '📦 Fresh Cache'}
+                </span>
+              )}
+            </div>
+          )}
+
+          {/* Main Current Weather Box */}
+          <div className="flex items-center justify-between bg-agri-green-900/40 p-2.5 rounded-xl border border-agri-green-700/30">
+            <div className="flex items-center gap-2.5">
+              <span className="text-3xl">{data.weather_icon || '🌤️'}</span>
+              <div>
+                <div className="text-2xl font-bold text-amber-200 leading-none">
+                  {Math.round(data.temperature)}°C
+                </div>
+                <div className="text-[11px] text-agri-cream-200/90 font-medium mt-1">
+                  {data.weather_desc_ta}
+                </div>
+                <div className="text-[9px] text-agri-green-300/80">
+                  {data.weather_desc_en}
+                </div>
               </div>
             </div>
             <div className="text-right space-y-0.5 text-[11px] text-agri-green-200">
-              <div>🌧️ மழை வாய்ப்பு: <span className="font-semibold text-agri-cream-100">{data.rain_probability}%</span></div>
+              <div>
+                🌧️ மழை: <span className="font-semibold text-agri-cream-100">{data.rain_probability}%</span>
+                {data.precipitation_sum > 0 && <span className="text-[9px] ml-1">({data.precipitation_sum}mm)</span>}
+              </div>
               <div>💧 ஈரப்பதம்: <span className="font-semibold text-agri-cream-100">{data.humidity}%</span></div>
               <div>💨 காற்று: <span className="font-semibold text-agri-cream-100">{data.wind_speed} km/h</span></div>
             </div>
           </div>
 
-          {/* Agricultural Advisory */}
-          <div className="bg-agri-green-900/60 border border-agri-green-700/50 rounded-xl p-2.5">
-            <span className="text-[10px] uppercase font-bold text-emerald-300 tracking-wider block mb-0.5">
-              💡 விவசாய வழிகாட்டுதல் (Advisory):
-            </span>
-            <p className="text-[11px] text-agri-cream-100 leading-snug">
-              {data.advisory_ta}
-            </p>
-          </div>
+          {/* Granular Farming Implications */}
+          {data.implications ? (
+            <div className="space-y-1.5">
+              {/* Spraying Implication */}
+              <div
+                className={`rounded-xl p-2 border ${
+                  data.implications.spray?.status === 'unsafe'
+                    ? 'bg-red-950/40 border-red-500/40 text-red-100'
+                    : data.implications.spray?.status === 'warning'
+                    ? 'bg-amber-950/40 border-amber-500/40 text-amber-100'
+                    : 'bg-emerald-950/40 border-emerald-500/40 text-emerald-100'
+                }`}
+              >
+                <span className="text-[10px] uppercase font-bold tracking-wider block mb-0.5">
+                  🚜 மருந்து / உர தெளிப்பு (Spraying):
+                </span>
+                <p className="text-[11px] leading-snug">{data.implications.spray?.advice_ta}</p>
+              </div>
+
+              {/* Irrigation & Harvest Implications */}
+              <div className="grid grid-cols-1 gap-1.5">
+                <div className="bg-agri-green-900/50 border border-agri-green-700/40 rounded-xl p-2">
+                  <span className="text-[10px] uppercase font-bold text-blue-300 tracking-wider block mb-0.5">
+                    💧 பாசன ஆலோசனை (Irrigation):
+                  </span>
+                  <p className="text-[11px] text-agri-cream-100 leading-snug">
+                    {data.implications.irrigation?.advice_ta}
+                  </p>
+                </div>
+                <div className="bg-agri-green-900/50 border border-agri-green-700/40 rounded-xl p-2">
+                  <span className="text-[10px] uppercase font-bold text-amber-300 tracking-wider block mb-0.5">
+                    🌾 அறுவடை & களம் (Harvesting):
+                  </span>
+                  <p className="text-[11px] text-agri-cream-100 leading-snug">
+                    {data.implications.harvest?.advice_ta}
+                  </p>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="bg-agri-green-900/60 border border-agri-green-700/50 rounded-xl p-2.5">
+              <span className="text-[10px] uppercase font-bold text-emerald-300 tracking-wider block mb-0.5">
+                💡 விவசாய வழிகாட்டுதல் (Advisory):
+              </span>
+              <p className="text-[11px] text-agri-cream-100 leading-snug">
+                {data.advisory_ta}
+              </p>
+            </div>
+          )}
+
+          {/* 7-Day Forecast Strip */}
+          {data.forecast && data.forecast.length > 0 && (
+            <div className="pt-1">
+              <span className="text-[9px] uppercase font-bold text-agri-green-300 tracking-wider block mb-1.5">
+                📅 {data.forecast.length}-நாள் வானிலை முன்னறிவிப்பு (Forecast):
+              </span>
+              <div className="flex overflow-x-auto gap-1.5 pb-1">
+                {data.forecast.map((day, idx) => (
+                  <div
+                    key={idx}
+                    className="min-w-[68px] shrink-0 bg-agri-green-900/60 border border-agri-green-700/40 rounded-xl p-1.5 text-center"
+                  >
+                    <div className="text-[9px] text-agri-green-300 font-medium">
+                      {day.date && day.date.length >= 10 ? day.date.slice(5) : day.date}
+                    </div>
+                    <div className="text-base my-0.5">{day.icon || '⛅'}</div>
+                    <div className="text-[10px] font-bold text-amber-200">
+                      {Math.round(day.max_temp)}° <span className="text-agri-green-300/80 font-normal">{Math.round(day.min_temp)}°</span>
+                    </div>
+                    <div className="text-[9px] text-blue-300 mt-0.5">
+                      🌧️ {day.rain_prob}%
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -306,29 +405,55 @@ export default function AgriculturalCard({ card, pendingConfirmation = false }) 
         </div>
       )}
 
-      {/* Financial Confirmation Request Card */}
+      {/* Confirmation Request Card (Location Disambiguation OR Financial Confirmation) */}
       {type === 'confirmation_request' && (
         <div className="space-y-2.5 text-xs">
-          <div className="bg-amber-500/10 border border-amber-500/30 p-3 rounded-xl space-y-1.5">
-            <div className="text-[11px] text-amber-200 font-bold flex items-center gap-1.5">
-              <span>⚠️ உறுதிப்படுத்தல் தேவை (Confirmation Required)</span>
-            </div>
-            <div className="text-xl font-bold text-agri-cream-100">
-              ₹{Number(data.amount)?.toLocaleString()}
-              <span className="text-xs font-normal text-amber-200 ml-1.5 uppercase">
-                ({data.type === 'sale' ? 'விற்பனை / Sale' : 'செலவு / Expense'})
-              </span>
-            </div>
-            {data.crop && (
-              <div className="text-[11px] text-agri-cream-200/90">
-                பயிர்: <span className="font-semibold text-agri-cream-100">{data.crop}</span>
-                {data.quantity ? ` • அளவு: ${data.quantity}` : ''}
+          {data.ambiguous_location ? (
+            <div className="bg-amber-500/10 border border-amber-500/30 p-3 rounded-xl space-y-2">
+              <div className="text-[11px] text-amber-200 font-bold flex items-center gap-1.5">
+                <span>📍 எந்த மாவட்டம்? ({data.ambiguous_location})</span>
               </div>
-            )}
-            <div className="pt-2 border-t border-amber-500/20 text-[11px] font-semibold text-amber-300">
-              🗣️ வாய்மொழியாக உறுதிப்படுத்தவும்: <span className="underline">"ஆம் / சரி"</span> அல்லது <span className="underline">"வேண்டாம் / ரத்து"</span>
+              <p className="text-[11px] text-agri-cream-100 leading-snug">
+                {data.prompt_ta}
+              </p>
+              {data.candidates && data.candidates.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {data.candidates.map((cand, idx) => (
+                    <span
+                      key={idx}
+                      className="px-2 py-1 rounded-lg bg-agri-green-900/70 border border-amber-500/30 text-[10px] text-amber-200 font-medium"
+                    >
+                      {cand.desc_ta || `${cand.district} (${cand.name})`}
+                    </span>
+                  ))}
+                </div>
+              )}
+              <div className="pt-1.5 border-t border-amber-500/20 text-[10px] font-semibold text-amber-300">
+                🗣️ மாவட்டத்தின் பெயரை மட்டும் வாய்மொழியாக சொல்லுங்கள்
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="bg-amber-500/10 border border-amber-500/30 p-3 rounded-xl space-y-1.5">
+              <div className="text-[11px] text-amber-200 font-bold flex items-center gap-1.5">
+                <span>⚠️ உறுதிப்படுத்தல் தேவை (Confirmation Required)</span>
+              </div>
+              <div className="text-xl font-bold text-agri-cream-100">
+                ₹{Number(data.amount)?.toLocaleString()}
+                <span className="text-xs font-normal text-amber-200 ml-1.5 uppercase">
+                  ({data.type === 'sale' ? 'விற்பனை / Sale' : 'செலவு / Expense'})
+                </span>
+              </div>
+              {data.crop && (
+                <div className="text-[11px] text-agri-cream-200/90">
+                  பயிர்: <span className="font-semibold text-agri-cream-100">{data.crop}</span>
+                  {data.quantity ? ` • அளவு: ${data.quantity}` : ''}
+                </div>
+              )}
+              <div className="pt-2 border-t border-amber-500/20 text-[11px] font-semibold text-amber-300">
+                🗣️ வாய்மொழியாக உறுதிப்படுத்தவும்: <span className="underline">"ஆம் / சரி"</span> அல்லது <span className="underline">"வேண்டாம் / ரத்து"</span>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

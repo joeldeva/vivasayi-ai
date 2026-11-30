@@ -149,8 +149,12 @@ async def execute_farmer_command(
         # Contextual updates
         if nlu_result.arguments.get("crop"):
             context.update_crop(nlu_result.arguments["crop"])
-        if nlu_result.arguments.get("district"):
+        if nlu_result.arguments.get("selected_district"):
+            context.update_district(nlu_result.arguments["selected_district"])
+        elif nlu_result.arguments.get("district"):
             context.update_district(nlu_result.arguments["district"])
+        elif nlu_result.arguments.get("location") and nlu_result.tool_name != "get_weather":
+            context.update_district(nlu_result.arguments["location"])
 
         # Execute validated tool
         tool_result = await registry.execute(
@@ -162,9 +166,14 @@ async def execute_farmer_command(
 
         # Store pending action if tool requires confirmation
         if tool_result.status == "needs_confirmation":
-            context.pending_action = tool_result.pending_action
+            if tool_result.pending_action and tool_result.pending_action.get("type") == "location_disambiguation":
+                context.pending_location_confirmation = tool_result.pending_action
+            else:
+                context.pending_action = tool_result.pending_action
         else:
             context.clear_pending_action()
+            if tool_result.status in ["success", "help"]:
+                context.clear_pending_location()
 
         # Handle pending advisory clarification slot
         if tool_result.status == "needs_clarification" and tool_result.tool_name == "get_crop_advisory":
@@ -220,7 +229,7 @@ async def execute_farmer_command(
             "error": tool_result.error,
         },
         "ui_card": tool_result.ui_card,
-        "pending_confirmation": bool(context.pending_action),
+        "pending_confirmation": bool(context.pending_action or context.pending_location_confirmation),
         "active_stt": active_stt_id,
         "provider_info": {
             "stt": active_stt_label,

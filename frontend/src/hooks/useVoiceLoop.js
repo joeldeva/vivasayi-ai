@@ -244,8 +244,8 @@ export function useVoiceLoop() {
           target !== 'auto'
             ? target
             : langRef.current === 'ta'
-            ? 'en'
-            : 'ta';
+              ? 'en'
+              : 'ta';
 
         setCurrentLanguage(newLang);
         langRef.current = newLang;
@@ -362,7 +362,7 @@ export function useVoiceLoop() {
     if (webSpeechRecognitionRef.current) {
       try {
         webSpeechRecognitionRef.current.abort();
-      } catch (e) {}
+      } catch (e) { }
       webSpeechRecognitionRef.current = null;
     }
   }
@@ -371,10 +371,10 @@ export function useVoiceLoop() {
     if (wsRef.current) {
       try {
         wsRef.current.send(JSON.stringify({ type: 'session.end' }));
-      } catch (e) {}
+      } catch (e) { }
       try {
         wsRef.current.close();
-      } catch (e) {}
+      } catch (e) { }
       wsRef.current = null;
     }
   }

@@ -31,7 +31,7 @@ This document tracks implementation status, verification results, and acceptance
 | **Conversation Context Tracking** | ✅ Completed | `SessionContext` maintains active language, last referenced crop, district, and pending confirmation actions across turns |
 | **Database Operations Tool** | ✅ Completed | SQLite financial transactions (`financial_transactions` table) and farm activities (`farm_activities` table) persisted in `vivasayi_data` volume |
 | **Agronomic Calculations Tool** | ✅ Completed | TNAU fertilizer calculator (Urea, DAP, MOP dosage per acre), yield estimator, and irrigation water/pump requirement |
-| **Live Weather Tool (Open-Meteo)** | ✅ Completed | Real Open-Meteo meteorological API integration (no API key required) mapping 15 Tamil Nadu districts to temperature, humidity, rain chance, and spray advisory |
+| **Live Weather Tool (Open-Meteo)** | ✅ Completed | Real Open-Meteo geocoding & meteorological forecast API integration (no API key required): village/taluk/district gazetteer, ambiguous location voice disambiguation (e.g. Attur), 7-day forecast, SQLite caching with stale-data distinction, and spraying/irrigation/harvesting farming implications |
 | **Mandi Market Data Tool** | ✅ Completed | Real Agmarknet/regulated mandi market rates (Min, Max, Modal prices) for Paddy, Tomato, Onion, Turmeric, Cotton, Banana in TN mandis |
 | **Crop Agronomy Retrieval Tool** | ✅ Completed | Agronomic guide for pest/disease remedies (organic and chemical), sowing seasons (pattam), and irrigation management |
 | **Source-Grounded Local RAG (SQLite FTS5)** | ✅ Completed | Built local RAG engine in `backend/app/rag/` indexed with SQLite FTS5; reuses TNAU Agritech Portal & Tamil Agri Advisory Dataset with full attribution |
@@ -62,8 +62,11 @@ This document tracks implementation status, verification results, and acceptance
 - [x] Backend health endpoint verified (`GET http://localhost:8000/health` $\rightarrow$ `{"status":"ok","registered_tools_count":11}`)
 - [x] Nginx reverse proxy to API verified (`GET http://localhost:5173/api/health` $\rightarrow$ 200 OK)
 - [x] Registered tools endpoint verified (`GET http://localhost:8000/tools` $\rightarrow$ 11 tools returned)
-- [x] Unit test suite passed (`tests/test_rag_crop_advisory.py` ran 4 tests in 0.007s with 0 errors)
-- [x] Full architecture test suite passed (`tests/test_tools_and_architecture.py` ran 8 tests in 0.98s with 0 errors)
+- [x] Unit test suite passed (`tests/test_rag_crop_advisory.py`, `tests/test_tools_and_architecture.py`, `tests/test_weather_tools.py`: 17 tests passed with 0 errors)
+- [x] Geocoding & ambiguous location voice disambiguation verified (`ஆத்தூர்` $\rightarrow$ `சேலம்` / `Salem`)
+- [x] SQLite `weather_cache` timestamped persistence and stale-data distinction (`CACHED (STALE Xm AGO)`) verified
+- [x] Farming implications logic (spraying rain/wind risk, irrigation heat stress/drainage, harvest dry window) verified
+- [x] Live WebSocket weather card and disambiguation flow verified through Docker proxy (`ws://localhost:5173/ws/speech`)
 - [x] SQLite FTS5 BM25 search verified on verified agricultural corpus
 - [x] Multi-turn voice slot filling (crop, location, growth stage) verified via live WebSocket
 - [x] Source attribution links (`agritech.tnau.ac.in`) verified in UI card payload
@@ -86,4 +89,8 @@ This document tracks implementation status, verification results, and acceptance
 - **Voice Slot-Filling & Advisory Service:** Built `backend/app/rag/advisory_service.py` requiring crop, location, and growth stage, with multi-turn slot prompts.
 - **Strict Non-Hallucination Guardrails:** If symptoms are not found in the grounded corpus, the system refuses to guess chemicals or invent diagnoses and directs the farmer to the Kisan Call Centre (1800-180-1551) and local KVK.
 - **UI Advisory Card:** Enhanced `AgriculturalCard.jsx` to render the `crop_advisory_rag` card with bio-control/chemical dosages, symptoms, and clickable verified source URLs.
-- **Docker Compose Verification:** Verified zero-config build and launch without `.env` file; confirmed health, WebSocket, and main screen loading.
+- **Open-Meteo Geocoding & Disambiguation:** Created `backend/app/tools/weather_geo.py` with a Tamil Nadu gazetteer (38 districts + major agricultural taluks/villages), Open-Meteo Geocoding API lookup, and multi-turn spoken confirmation for ambiguous places (e.g., Attur in Salem vs Kanniyakumari vs Chengalpattu).
+- **Timestamped SQLite Weather Caching:** Added `weather_cache` table and TTL-aware helpers (`save_weather_cache`, `get_weather_cache`) in `backend/app/db.py`, clearly distinguishing live forecasts from stale cached data in both UI badges and spoken TTS alerts.
+- **Weather Tool & Farming Implications:** Upgraded `backend/app/tools/weather.py` to fetch 7-day forecasts, rainfall probability, precipitation sum, temperature, humidity, and wind speed, generating actionable Tamil/English advisories for pesticide spraying, irrigation, and harvesting.
+- **Enhanced Weather & Disambiguation UI:** Upgraded `frontend/src/components/AgriculturalCard.jsx` with live/stale freshness banners, weather icons, spraying/irrigation/harvesting callout boxes, a 7-day forecast strip, and location disambiguation candidate chips.
+- **Docker Build Optimization:** Added `.dockerignore` files in `backend/` and `frontend/` and verified clean zero-config `docker compose up --build -d` and live WebSocket execution.

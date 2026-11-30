@@ -23,6 +23,7 @@ class SessionContext(BaseModel):
     last_advisory_query: Optional[str] = None
     pending_advisory_slot: Optional[str] = None  # "crop" | "location" | "growth_stage"
     pending_action: Optional[Dict[str, Any]] = None  # Two-step confirmation for financial writes
+    pending_location_confirmation: Optional[Dict[str, Any]] = None  # Disambiguation for locations like Attur
     active_language: str = "ta"
     history: List[Dict[str, str]] = []
 
@@ -43,6 +44,9 @@ class SessionContext(BaseModel):
 
     def clear_pending_advisory(self):
         self.pending_advisory_slot = None
+
+    def clear_pending_location(self):
+        self.pending_location_confirmation = None
 
 
 class IntentExtractionResult(BaseModel):
@@ -125,13 +129,34 @@ def _extract_crop(text: str, context: SessionContext) -> Optional[str]:
     return context.last_crop
 
 
+def _extract_location(text: str, context: SessionContext) -> Optional[str]:
+    """Extract Tamil Nadu village, taluk, town or district from text, or fallback to context."""
+    from .tools.weather_geo import TAMIL_NADU_GAZETTEER, AMBIGUOUS_LOCATIONS
+    t = text.lower().strip()
+
+    # 1. Check ambiguous locations first (e.g. Attur, Ambur)
+    for amb_key in AMBIGUOUS_LOCATIONS:
+        if amb_key in t:
+            return amb_key
+
+    # 2. Check rich Tamil Nadu Gazetteer (villages, taluks, districts)
+    # Check longer place names first to avoid partial substring matching
+    sorted_places = sorted(TAMIL_NADU_GAZETTEER.keys(), key=lambda x: len(x), reverse=True)
+    for place in sorted_places:
+        if place in t:
+            return TAMIL_NADU_GAZETTEER[place]["name_en"]
+
+    return context.last_district
+
+
 def _extract_district(text: str, context: SessionContext) -> Optional[str]:
-    """Extract Tamil Nadu district from text or fallback to context."""
-    t = text.lower()
-    from .tools.weather import DISTRICT_COORDINATES
-    for key, info in DISTRICT_COORDINATES.items():
-        if key in t or info["name_ta"] in text or info["name_en"].lower() in t:
-            return info["name_en"]
+    """Extract canonical English Tamil Nadu district name from text or fallback to context."""
+    from .tools.weather_geo import TAMIL_NADU_GAZETTEER
+    t = text.lower().strip()
+    sorted_places = sorted(TAMIL_NADU_GAZETTEER.keys(), key=lambda x: len(x), reverse=True)
+    for place in sorted_places:
+        if place in t:
+            return TAMIL_NADU_GAZETTEER[place]["district"]
     return context.last_district
 
 
@@ -156,6 +181,41 @@ class SemanticRuleExtractor:
         # Helper matching functions that work across Tamil Unicode and English
         def has_any(keywords: List[str]) -> bool:
             return any(k.lower() in t for k in keywords)
+
+        # 0. Check for pending location disambiguation (e.g. Attur in Salem vs Kanniyakumari)
+        if context.pending_location_confirmation:
+            pending_loc = context.pending_location_confirmation
+            orig_query = pending_loc.get("query", "Attur")
+            candidates = pending_loc.get("candidates", [])
+            matched_district = None
+            for cand in candidates:
+                d_en = cand.get("district", "").lower()
+                d_ta = cand.get("desc_ta", "").lower()
+                if d_en in t or d_ta in t or any(w.lower() in t for w in d_en.split()):
+                    matched_district = cand.get("district")
+                    break
+
+            # Direct speech district mappings
+            if not matched_district:
+                if has_any(["சேலம்", "salem"]):
+                    matched_district = "Salem"
+                elif has_any(["கன்னியாகுமரி", "குமரி", "kanniyakumari"]):
+                    matched_district = "Kanniyakumari"
+                elif has_any(["செங்கல்பட்டு", "chengalpattu"]):
+                    matched_district = "Chengalpattu"
+                elif has_any(["திருப்பத்தூர்", "tirupattur"]):
+                    matched_district = "Tirupattur"
+                elif has_any(["சென்னை", "chennai"]):
+                    matched_district = "Chennai"
+
+            if matched_district:
+                context.clear_pending_location()
+                return IntentExtractionResult(
+                    intent="get_weather",
+                    tool_name="get_weather",
+                    arguments={"location": orig_query, "selected_district": matched_district},
+                    provider="rule_engine",
+                )
 
         # 0. Check for pending multi-turn advisory slot-filling!
         if context.pending_advisory_slot:
@@ -287,12 +347,12 @@ class SemanticRuleExtractor:
             )
 
         # 5. Weather queries: மழை, வானிலை, வெயில், காற்று, weather, rain, temperature, forecast
-        if has_any(["மழை", "வானிலை", "வெயில்", "காற்று", "புயல்", "weather", "rain", "temperature", "forecast", "climate"]):
-            dist = _extract_district(text, context)
+        if has_any(["மழை", "வானிலை", "வெயில்", "காற்று", "புயல்", "டெம்பரேச்சர்", "weather", "rain", "temperature", "forecast", "climate"]):
+            loc = _extract_location(text, context)
             return IntentExtractionResult(
                 intent="get_weather",
                 tool_name="get_weather",
-                arguments={"district": dist},
+                arguments={"location": loc or "Thanjavur"},
                 provider="rule_engine",
             )
 
@@ -433,11 +493,11 @@ async def extract_intent_with_llm(
     with zero-config fallback to SemanticRuleExtractor.
     NEVER allows the LLM to invent tool results!
     """
-    # 1. Quick check for confirmation response if an action is pending
-    if context.pending_action:
-        # Rule check handles confirmations instantaneously and accurately
+    # 1. Quick check for confirmation, location disambiguation, or advisory slot-filling
+    if context.pending_action or context.pending_location_confirmation or context.pending_advisory_slot:
+        # Rule check handles pending confirmations and slot-filling instantaneously and accurately
         res = SemanticRuleExtractor.parse(text, context)
-        if res.is_confirmation_response:
+        if res.is_confirmation_response or res.tool_name:
             return res
 
     # 2. Try Ollama LLM if available
