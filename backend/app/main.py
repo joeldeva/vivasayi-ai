@@ -4,10 +4,13 @@ import asyncio
 import base64
 import logging
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Tuple, Dict, Any, Optional
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from dotenv import load_dotenv
 
 from . import db
@@ -32,7 +35,10 @@ logger = logging.getLogger("vivasayi")
 
 WISPR_API_KEY = os.getenv("WISPR_API_KEY", "")
 CORS_ORIGINS = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000").split(",")
-CORS_ORIGIN_REGEX = os.getenv("CORS_ORIGIN_REGEX", r"^https://[a-z0-9-]+\.trycloudflare\.com$").strip()
+CORS_ORIGIN_REGEX = os.getenv(
+    "CORS_ORIGIN_REGEX",
+    r"^https://[a-z0-9-]+\.(trycloudflare\.com|up\.railway\.app)$",
+).strip()
 STT_PROVIDER = os.getenv(
     "STT_PROVIDER",
     "faster-whisper" if whisper_engine.is_available() else ("gemini" if gemini_service.is_gemini_configured() else "wispr"),
@@ -115,6 +121,15 @@ app.add_middleware(
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "microphone=(self)")
+    return response
 
 
 # -- Agricultural Tool & Intent Execution Engine --
@@ -313,6 +328,7 @@ async def execute_farmer_command(
 
 # -- Health check --
 @app.get("/health")
+@app.get("/api/health")
 async def health():
     active_id, active_label, details = resolve_stt_provider()
     ollama_ok, _ = await check_ollama_status()
@@ -345,6 +361,7 @@ async def health():
 
 
 @app.get("/config")
+@app.get("/api/config")
 async def get_config():
     """Return client-safe configuration with real active provider data and tools schema."""
     active_id, active_label, details = resolve_stt_provider()
@@ -385,18 +402,21 @@ async def get_config():
 
 
 @app.get("/tools")
+@app.get("/api/tools")
 async def get_tools():
     """List all registered backend tools with their parameters and confirmation requirements."""
     return {"tools": [t.to_json_schema() for t in registry.get_all_tools()]}
 
 
 @app.get("/transactions")
+@app.get("/api/transactions")
 async def get_transactions(days: int = 30):
     """Retrieve financial transactions summary from SQLite persistence."""
     return db.get_financial_summary(days=days)
 
 
 @app.get("/dashboard")
+@app.get("/api/dashboard")
 async def get_dashboard(
     date_range: Optional[str] = "30d",
     days: Optional[int] = None,
@@ -417,6 +437,7 @@ async def get_dashboard(
 
 
 @app.get("/interactions")
+@app.get("/api/interactions")
 async def get_interactions(limit: int = 20):
     """Retrieve persisted interactions from the database volume."""
     return {"interactions": db.get_recent_interactions(limit)}
@@ -794,6 +815,7 @@ async def _handle_webspeech_fallback(ws: WebSocket):
         logger.info(f"WebSpeech config: {config_msg}")
 
         active_id, active_label, _ = resolve_stt_provider()
+        gem_status = gemini_service.get_gemini_status()
 
         await ws.send_json({
             "type": "session.ready",
@@ -801,6 +823,9 @@ async def _handle_webspeech_fallback(ws: WebSocket):
             "active_stt": "webspeech",
             "stt_label": active_label,
             "wispr_configured": bool(WISPR_API_KEY),
+            "gemini_configured": gem_status["configured"],
+            "gemini_key_status": gem_status["key_status"],
+            "gemini_model": gem_status["model"],
             "key_status": "configured" if WISPR_API_KEY else "Key not set",
             "notice": "Wispr API key not set. Using Web Speech API fallback." if not WISPR_API_KEY else None,
         })
@@ -842,3 +867,27 @@ async def _handle_webspeech_fallback(ws: WebSocket):
         logger.info("Client disconnected (webspeech mode)")
     except Exception as e:
         logger.error(f"WebSpeech fallback error: {e}")
+
+
+# -- Single-Container Cloud SPA Serving (enabled only when STATIC_DIR contains built frontend) --
+_static_dir = Path(os.getenv("STATIC_DIR", "/app/static"))
+if _static_dir.is_dir() and (_static_dir / "index.html").is_file():
+    _static_root = _static_dir.resolve()
+    _assets_dir = _static_root / "assets"
+    if _assets_dir.is_dir():
+        app.mount("/assets", StaticFiles(directory=str(_assets_dir)), name="static-assets")
+
+    @app.get("/")
+    async def serve_spa_root():
+        return FileResponse(_static_root / "index.html")
+
+    @app.get("/{full_path:path}")
+    async def serve_spa_fallback(full_path: str):
+        candidate = (_static_root / full_path).resolve()
+        try:
+            candidate.relative_to(_static_root)
+        except ValueError:
+            return FileResponse(_static_root / "index.html")
+        if candidate.is_file():
+            return FileResponse(candidate)
+        return FileResponse(_static_root / "index.html")
