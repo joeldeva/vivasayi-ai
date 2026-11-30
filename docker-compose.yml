@@ -56,6 +56,6 @@ services:
 
 volumes:
   vivasayi_data:
-    name: vivasayi_data
+    name: ${VIVASAYI_DATA_VOLUME:-vivasayi_data}
   whisper_cache:
-    name: whisper_cache
+    name: ${WHISPER_CACHE_VOLUME:-whisper_cache}

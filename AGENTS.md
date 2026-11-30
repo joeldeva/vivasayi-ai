@@ -8,7 +8,7 @@
 - Missing API keys must never cause startup failures or application crashes.
 - Features requiring unavailable API keys must display and announce "Key not set" gracefully.
 - Independent features must remain functional even if external services are unavailable.
-- Provide Dockerfiles, compose.yaml, .env.example and clear README instructions.
+- Provide Dockerfiles, `docker-compose.yml`, `.env.example` and clear README instructions.
 - Never hardcode credentials or expose API keys to the frontend.
 - Persist database records using Docker volumes.
 - All farmer-facing interactions must be voice-controlled after initial browser microphone permission and activation. No mandatory typing or clicking.
@@ -25,7 +25,7 @@ All agents and developers must strictly adhere to these requirements across all 
 4. **Resilient Startup:** Missing API keys must never cause startup failures or application crashes.
 5. **Graceful "Key not set" Announcement & Display:** Features requiring unavailable API keys must display and announce "Key not set" gracefully without blocking independent functionality.
 6. **Fault-Tolerant Isolation:** Independent features must remain functional even if external services (e.g. Wispr Flow, external APIs) are unavailable.
-7. **Complete Docker Infrastructure:** Provide `Dockerfile`s, `compose.yaml`, `.env.example`, and clear `README.md` instructions.
+7. **Complete Docker Infrastructure:** Provide `Dockerfile`s, `docker-compose.yml`, `.env.example`, and clear `README.md` instructions.
 8. **Credential Security:** Never hardcode credentials or expose API keys to the frontend.
 9. **Persistent Database Records:** Persist database records using Docker volumes (`vivasayi_data`).
 10. **Zero Farmer Interaction after Activation:** All farmer-facing interactions must be voice-controlled after initial browser microphone permission and activation. No mandatory typing or clicking.

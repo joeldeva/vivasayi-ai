@@ -117,7 +117,7 @@ cloudflared tunnel --url http://127.0.0.1:5173 --no-autoupdate
 
 ---
 
-## 5. Local Architecture (compose.yaml)
+## 5. Local Architecture (`docker-compose.yml`)
 
 ```text
 User Browser (Mobile / Desktop)

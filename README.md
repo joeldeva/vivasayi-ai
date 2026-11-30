@@ -111,7 +111,7 @@ WISPR/
 ├── AGENTS.md                                # Mandatory compliance rules
 ├── .env.example
 ├── compose.cloud.yaml                       # Standalone lightweight cloud profile (no local ML models)
-└── compose.yaml
+└── docker-compose.yml                       # Canonical one-command local stack
 ```
 
 ---
