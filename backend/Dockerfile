@@ -26,7 +26,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Install Python dependencies (supports requirements.txt or lightweight requirements-cloud.txt)
 COPY requirements*.txt ./
-RUN pip install --no-cache-dir -r ${REQUIREMENTS_FILE}
+RUN pip install --no-cache-dir --timeout 120 --retries 8 -r ${REQUIREMENTS_FILE}
 
 # Copy backend code
 COPY app/ ./app/
