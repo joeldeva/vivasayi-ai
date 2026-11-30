@@ -5,6 +5,8 @@
 @layer base {
   body {
     font-family: 'Inter', 'Noto Sans Tamil', sans-serif;
+    background-color: #fefdf8;
+    color: #072a15;
     -webkit-tap-highlight-color: transparent;
   }
 }

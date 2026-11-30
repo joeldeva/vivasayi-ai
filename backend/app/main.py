@@ -4,7 +4,7 @@ import asyncio
 import base64
 import logging
 from contextlib import asynccontextmanager
-from typing import Tuple, Dict, Any
+from typing import Tuple, Dict, Any, Optional
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -14,6 +14,7 @@ from . import db
 from . import whisper_engine
 from .rag import init_fts_index
 from .tools.registry import registry, ToolExecutionResult
+from .tools.dashboard_nav import build_dashboard_snapshot, resolve_view_for_tool, resolve_date_range, DASHBOARD_VIEWS
 from .llm_engine import (
     SessionContext,
     extract_intent_with_llm,
@@ -225,6 +226,35 @@ async def execute_farmer_command(
     # 5. Synthesize spoken voice response based on verified tool facts
     voice_text = synthesize_spoken_response(tool_result, language=lang)
 
+    # 6. Automatically resolve target dashboard view & active filters
+    ui_view = resolve_view_for_tool(
+        tool_result.tool_name,
+        tool_result.data if isinstance(tool_result.data, dict) else None,
+        fallback_view=context.active_view,
+    )
+    context.active_view = ui_view
+    if tool_result.tool_name == "navigate_dashboard" and isinstance(tool_result.data, dict):
+        if tool_result.data.get("active_filters"):
+            context.active_filters = tool_result.data["active_filters"]
+    elif nlu_result.tool_name:
+        updated_filters = dict(context.active_filters)
+        if nlu_result.arguments.get("crop"):
+            updated_filters["crop"] = nlu_result.arguments["crop"]
+        if nlu_result.arguments.get("district") or nlu_result.arguments.get("location") or nlu_result.arguments.get("selected_district"):
+            updated_filters["district"] = (
+                nlu_result.arguments.get("selected_district")
+                or nlu_result.arguments.get("district")
+                or nlu_result.arguments.get("location")
+            )
+        if nlu_result.arguments.get("category"):
+            updated_filters["category"] = nlu_result.arguments["category"]
+        if nlu_result.arguments.get("payment_status_filter"):
+            updated_filters["payment_status"] = nlu_result.arguments["payment_status_filter"]
+        if nlu_result.arguments.get("date_from") or nlu_result.arguments.get("date_to"):
+            updated_filters["date_from"] = nlu_result.arguments.get("date_from")
+            updated_filters["date_to"] = nlu_result.arguments.get("date_to")
+        context.active_filters = updated_filters
+
     # Log assistant response to DB volume
     db.log_interaction("assistant", voice_text, lang, is_demo=False)
 
@@ -240,6 +270,8 @@ async def execute_farmer_command(
             "error": tool_result.error,
         },
         "ui_card": tool_result.ui_card,
+        "ui_view": ui_view,
+        "view_filters": dict(context.active_filters),
         "pending_confirmation": bool(context.pending_action or context.pending_location_confirmation),
         "active_stt": active_stt_id,
         "provider_info": {
@@ -315,6 +347,26 @@ async def get_tools():
 async def get_transactions(days: int = 30):
     """Retrieve financial transactions summary from SQLite persistence."""
     return db.get_financial_summary(days=days)
+
+
+@app.get("/dashboard")
+async def get_dashboard(
+    date_range: Optional[str] = "30d",
+    days: Optional[int] = None,
+    crop: Optional[str] = None,
+    district: Optional[str] = None,
+    category: Optional[str] = None,
+    payment_status: Optional[str] = None,
+):
+    """Return real aggregated dashboard snapshot across overview, advisory, weather, market, expenses, revenue, and profit."""
+    return await build_dashboard_snapshot(
+        date_range=date_range,
+        days=days,
+        crop=crop,
+        district=district,
+        category=category,
+        payment_status=payment_status,
+    )
 
 
 @app.get("/interactions")
@@ -450,6 +502,13 @@ async def _handle_faster_whisper_session(ws: WebSocket, details: Dict[str, Any])
                             "type": "language.changed",
                             "language": current_language,
                         })
+
+                    elif msg_type == "view.sync":
+                        synced_view = str(data.get("view", "")).lower().strip()
+                        if synced_view in DASHBOARD_VIEWS:
+                            session_context.active_view = synced_view
+                        if isinstance(data.get("filters"), dict):
+                            session_context.active_filters.update(data["filters"])
 
                     elif msg_type == "session.end":
                         break
@@ -597,6 +656,12 @@ async def _handle_wispr_session(ws: WebSocket):
                                     "type": "language.changed",
                                     "language": current_language,
                                 })
+                            elif msg_type == "view.sync":
+                                synced_view = str(data.get("view", "")).lower().strip()
+                                if synced_view in DASHBOARD_VIEWS:
+                                    session_context.active_view = synced_view
+                                if isinstance(data.get("filters"), dict):
+                                    session_context.active_filters.update(data["filters"])
                             elif msg_type == "session.end":
                                 break
             except WebSocketDisconnect:
@@ -661,6 +726,13 @@ async def _handle_webspeech_fallback(ws: WebSocket):
                     "type": "language.changed",
                     "language": data.get("language", "auto"),
                 })
+
+            elif msg_type == "view.sync":
+                synced_view = str(data.get("view", "")).lower().strip()
+                if synced_view in DASHBOARD_VIEWS:
+                    session_context.active_view = synced_view
+                if isinstance(data.get("filters"), dict):
+                    session_context.active_filters.update(data["filters"])
 
             elif msg_type == "session.end":
                 break

@@ -1,52 +1,89 @@
 import React from 'react';
 
-const STATUS_TEXT = {
-  idle: { text: 'Ready', color: 'text-agri-green-300/70' },
-  listening: { text: 'Listening...', color: 'text-agri-green-200' },
-  thinking: { text: 'Thinking...', color: 'text-yellow-300' },
-  speaking: { text: 'Speaking...', color: 'text-agri-cream-200' },
-  error: { text: 'Error occurred', color: 'text-red-300' },
+const STATUS_META = {
+  idle: {
+    labelTa: 'தயார்',
+    labelEn: 'Ready (Paused)',
+    pillClass: 'bg-agri-green-950/60 text-agri-cream-200 border-agri-green-600/50',
+    dotClass: 'bg-agri-cream-300',
+  },
+  listening: {
+    labelTa: 'கேட்கிறேன்...',
+    labelEn: 'Listening — Speak now',
+    pillClass: 'bg-emerald-500/25 text-emerald-100 border-emerald-400',
+    dotClass: 'bg-emerald-400 animate-ping',
+  },
+  thinking: {
+    labelTa: 'சிந்திக்கிறேன்...',
+    labelEn: 'Processing Tools...',
+    pillClass: 'bg-amber-500/25 text-amber-100 border-amber-400',
+    dotClass: 'bg-amber-300 animate-pulse',
+  },
+  speaking: {
+    labelTa: 'பேசுகிறேன்...',
+    labelEn: 'Speaking Response',
+    pillClass: 'bg-agri-cream-200/25 text-agri-cream-50 border-agri-cream-200',
+    dotClass: 'bg-agri-cream-100 animate-pulse',
+  },
+  error: {
+    labelTa: 'பிழை',
+    labelEn: 'Mic Interrupted',
+    pillClass: 'bg-red-600/30 text-red-100 border-red-400',
+    dotClass: 'bg-red-400',
+  },
 };
 
 export default function StatusIndicator({ state = 'idle', isActivated = false }) {
   if (!isActivated) {
     return (
-      <div className="text-center">
-        <p className="text-agri-green-300/50 text-sm font-medium">
-          Tap to activate
-        </p>
+      <div className="inline-flex items-center gap-2.5 px-4 py-2 rounded-full border border-agri-cream-200/40 bg-agri-green-950/60 text-agri-cream-100 text-base font-semibold">
+        <span className="w-3 h-3 rounded-full bg-agri-cream-300" />
+        <span>தொடங்க மைக்ரோஃபோனைத் தொடவும் • Tap Orb Once to Activate</span>
       </div>
     );
   }
 
-  const { text, color } = STATUS_TEXT[state] || STATUS_TEXT.idle;
+  const meta = STATUS_META[state] || STATUS_META.idle;
 
   return (
-    <div className="text-center">
-      <p className={`text-sm font-medium ${color} transition-colors duration-300`}>
-        {text}
-      </p>
+    <div
+      role="status"
+      aria-live="polite"
+      className={`inline-flex items-center gap-3 px-4 py-2 rounded-full border-2 font-bold text-base sm:text-lg transition-all duration-300 ${meta.pillClass}`}
+    >
+      <span className={`w-3 h-3 rounded-full shrink-0 ${meta.dotClass}`} />
+      <span>
+        {meta.labelTa} <span className="font-semibold opacity-90">({meta.labelEn})</span>
+      </span>
+
       {state === 'listening' && (
-        <div className="flex justify-center gap-1 mt-2">
-          {[0, 1, 2].map((i) => (
-            <div
+        <span className="inline-flex items-end gap-1 h-5 ml-1" aria-hidden="true">
+          {[0, 1, 2, 3].map((i) => (
+            <span
               key={i}
-              className="w-1.5 h-1.5 rounded-full bg-agri-green-400 animate-bounce"
-              style={{ animationDelay: `${i * 0.15}s` }}
+              className="w-1.5 bg-emerald-300 rounded-full animate-bounce"
+              style={{
+                height: `${10 + ((i % 2) * 8)}px`,
+                animationDelay: `${i * 0.12}s`,
+              }}
             />
           ))}
-        </div>
+        </span>
       )}
-      {state === 'thinking' && (
-        <div className="flex justify-center gap-1.5 mt-2">
-          {[0, 1, 2].map((i) => (
-            <div
+
+      {state === 'speaking' && (
+        <span className="inline-flex items-end gap-1 h-5 ml-1" aria-hidden="true">
+          {[0, 1, 2, 3].map((i) => (
+            <span
               key={i}
-              className="w-2 h-2 rounded-full bg-yellow-400 animate-pulse"
-              style={{ animationDelay: `${i * 0.3}s` }}
+              className="w-1.5 bg-agri-cream-200 rounded-full animate-pulse"
+              style={{
+                height: `${12 + ((i % 3) * 4)}px`,
+                animationDelay: `${i * 0.15}s`,
+              }}
             />
           ))}
-        </div>
+        </span>
       )}
     </div>
   );

@@ -70,10 +70,23 @@ export function useVoiceLoop() {
   const [currentCard, setCurrentCard] = useState(null);
   const [pendingConfirmation, setPendingConfirmation] = useState(false);
   const [providerInfo, setProviderInfo] = useState(null);
+  const [activeView, setActiveView] = useState('overview');
+  const [viewFilters, setViewFilters] = useState({
+    date_range: '30d',
+    days: 30,
+    crop: null,
+    district: null,
+    category: null,
+    payment_status: null,
+  });
+  const [dashboardSnapshot, setDashboardSnapshot] = useState(null);
+  const [loadingSnapshot, setLoadingSnapshot] = useState(true);
+  const [dataGovKeyStatus, setDataGovKeyStatus] = useState('Key not set');
 
   const wsRef = useRef(null);
   const stateRef = useRef(state);
   const langRef = useRef(currentLanguage);
+  const filtersRef = useRef(viewFilters);
   const lastResponseRef = useRef('');
   const modeRef = useRef('faster-whisper'); // 'faster-whisper' | 'wispr' | 'webspeech'
   const webSpeechRecognitionRef = useRef(null);
@@ -87,6 +100,52 @@ export function useVoiceLoop() {
   useEffect(() => {
     langRef.current = currentLanguage;
   }, [currentLanguage]);
+
+  useEffect(() => {
+    filtersRef.current = viewFilters;
+  }, [viewFilters]);
+
+  const refreshDashboardSnapshot = useCallback(async (overrideFilters = null) => {
+    const f = overrideFilters || filtersRef.current;
+    const params = new URLSearchParams();
+    if (f?.date_range) params.set('date_range', f.date_range);
+    if (f?.days != null) params.set('days', String(f.days));
+    if (f?.crop) params.set('crop', f.crop);
+    if (f?.district) params.set('district', f.district);
+    if (f?.category) params.set('category', f.category);
+    if (f?.payment_status) params.set('payment_status', f.payment_status);
+
+    try {
+      const resp = await fetch(`/api/dashboard?${params.toString()}`);
+      if (resp.ok) {
+        const payload = await resp.json();
+        setDashboardSnapshot(payload);
+      }
+    } catch (err) {
+      console.warn('Could not refresh dashboard snapshot:', err);
+    } finally {
+      setLoadingSnapshot(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshDashboardSnapshot();
+    fetch('/api/health')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((h) => {
+        if (!h) return;
+        if (h.active_stt) setActiveStt(h.active_stt);
+        if (h.active_stt_label) setSttLabel(h.active_stt_label);
+        setWisprConfigured(Boolean(h.wispr_configured));
+        if (h.key_status) setKeyStatus(h.key_status);
+        if (h.data_gov_key_status) setDataGovKeyStatus(h.data_gov_key_status);
+        if (h.whisper_details?.is_local_discovered) setIsLocalDiscovered(true);
+        if (h.active_llm_model) {
+          setProviderInfo((prev) => ({ ...(prev || {}), nlu: h.active_llm_model }));
+        }
+      })
+      .catch(() => {});
+  }, [refreshDashboardSnapshot]);
 
   const {
     speak,
@@ -442,18 +501,28 @@ export function useVoiceLoop() {
               }
               break;
 
-            case 'assistant.response':
+            case 'assistant.response': {
               setAssistantText(data.text || '');
               lastResponseRef.current = data.text || '';
               if (data.ui_card) {
                 setCurrentCard(data.ui_card);
               }
+              if (data.ui_view) {
+                setActiveView(data.ui_view);
+              }
+              const nextFilters = data.view_filters || filtersRef.current;
+              if (data.view_filters) {
+                setViewFilters(data.view_filters);
+                filtersRef.current = data.view_filters;
+              }
               setPendingConfirmation(Boolean(data.pending_confirmation));
               if (data.provider_info) {
                 setProviderInfo(data.provider_info);
               }
+              refreshDashboardSnapshot(nextFilters);
               speakAndResume(data.text || '', data.language || langRef.current);
               break;
+            }
 
             case 'language.changed':
               setCurrentLanguage(data.language);
@@ -572,6 +641,43 @@ export function useVoiceLoop() {
     }
   }, []);
 
+  const selectView = useCallback((view) => {
+    setActiveView(view);
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'view.sync', view }));
+    }
+  }, []);
+
+  const updateFilters = useCallback(
+    (patch) => {
+      const next = { ...filtersRef.current, ...patch };
+      setViewFilters(next);
+      filtersRef.current = next;
+      if (wsRef.current?.readyState === WebSocket.OPEN) {
+        wsRef.current.send(JSON.stringify({ type: 'view.sync', filters: next }));
+      }
+      refreshDashboardSnapshot(next);
+    },
+    [refreshDashboardSnapshot]
+  );
+
+  const clearFilters = useCallback(() => {
+    const clean = {
+      date_range: '30d',
+      days: 30,
+      crop: null,
+      district: null,
+      category: null,
+      payment_status: null,
+    };
+    setViewFilters(clean);
+    filtersRef.current = clean;
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'view.sync', filters: clean }));
+    }
+    refreshDashboardSnapshot(clean);
+  }, [refreshDashboardSnapshot]);
+
   useEffect(() => {
     return () => {
       if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current);
@@ -597,8 +703,16 @@ export function useVoiceLoop() {
     currentCard,
     pendingConfirmation,
     providerInfo,
+    activeView,
+    viewFilters,
+    dashboardSnapshot,
+    loadingSnapshot,
+    dataGovKeyStatus,
     start,
     stop,
     changeLanguage,
+    selectView,
+    updateFilters,
+    clearFilters,
   };
 }

@@ -8,5 +8,6 @@ from . import market_data
 from . import crop_retrieval
 from . import profit_engine
 from . import farm_memory
+from . import dashboard_nav
 
 __all__ = ["registry", "ToolRegistry", "ToolExecutionResult", "ParameterSchema"]

@@ -6,10 +6,10 @@ export default function AgriculturalCard({ card, pendingConfirmation = false }) 
   const { type, title, badge, data } = card;
 
   return (
-    <div className="w-full bg-agri-green-950/70 backdrop-blur-md border border-agri-green-600/40 rounded-2xl p-4 shadow-xl text-agri-cream-100 transition-all duration-300 animate-fadeIn">
+    <div className="w-full bg-agri-green-900 border-2 border-agri-green-700/80 rounded-2xl p-5 shadow-xl text-agri-cream-50 text-sm sm:text-base transition-all duration-300">
       {/* Card Header */}
-      <div className="flex items-center justify-between pb-2 border-b border-agri-green-700/40 mb-3">
-        <h3 className="text-xs font-bold text-agri-cream-100 tracking-wide flex items-center gap-1.5 truncate">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-agri-green-700/60 mb-4">
+        <h3 className="text-base sm:text-lg font-bold text-agri-cream-50 tracking-wide flex items-center gap-2">
           {type === 'weather' && '🌤️'}
           {type === 'market_price' && '📈'}
           {type === 'fertilizer_calc' && '🌱'}
@@ -17,6 +17,7 @@ export default function AgriculturalCard({ card, pendingConfirmation = false }) 
           {type === 'water_calc' && '💧'}
           {type === 'crop_info' && '🌿'}
           {type === 'crop_advisory_rag' && '🔬'}
+          {type === 'advisory_catalog' && '📚'}
           {type === 'financial_transaction' && '💰'}
           {type === 'expense_ledger' && '🧾'}
           {type === 'revenue_ledger' && '💵'}
@@ -27,14 +28,14 @@ export default function AgriculturalCard({ card, pendingConfirmation = false }) 
           {type === 'clarification' && '❓'}
           {type === 'cancelled' && '🛑'}
           {type === 'help' && '🌾'}
-          <span className="truncate">{title}</span>
+          <span>{title}</span>
         </h3>
         {badge && (
           <span
-            className={`text-[9px] font-semibold px-2 py-0.5 rounded-full uppercase tracking-wider shrink-0 ${
+            className={`text-xs font-bold px-3 py-1 rounded-full uppercase tracking-wider shrink-0 ${
               pendingConfirmation || type === 'confirmation_request'
-                ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 animate-pulse'
-                : 'bg-agri-green-800/80 text-agri-green-200 border border-agri-green-600/50'
+                ? 'bg-amber-400/25 text-amber-200 border border-amber-400/60 animate-pulse'
+                : 'bg-agri-green-800 text-agri-cream-100 border border-agri-green-600'
             }`}
           >
             {badge}
@@ -1247,6 +1248,22 @@ export default function AgriculturalCard({ card, pendingConfirmation = false }) 
         <div className="bg-red-500/10 border border-red-500/30 p-2.5 rounded-xl text-xs">
           <div className="text-[11px] text-red-300 font-semibold">
             {data.message}
+          </div>
+        </div>
+      )}
+
+      {/* Verified RAG Advisory Catalog (voice navigation) */}
+      {type === 'advisory_catalog' && data.topics && (
+        <div className="space-y-3 text-sm">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {data.topics.map((t, i) => (
+              <div key={i} className="bg-agri-green-950/70 border border-agri-green-700/50 p-3 rounded-xl">
+                <div className="font-bold text-agri-cream-50">{t.condition_name_ta || t.condition_name}</div>
+                <div className="text-xs text-emerald-300 mt-0.5">
+                  🌾 {t.crop_ta || t.crop} • {t.source_name}
+                </div>
+              </div>
+            ))}
           </div>
         </div>
       )}

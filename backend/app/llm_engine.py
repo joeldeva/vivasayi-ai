@@ -25,6 +25,7 @@ from .tools.farm_memory import (
     parse_farm_memory_utterance,
     _extract_plot_name,
 )
+from .tools.dashboard_nav import resolve_date_range
 
 logger = logging.getLogger("vivasayi.llm")
 
@@ -45,6 +46,15 @@ class SessionContext(BaseModel):
     pending_expense_clarification: Optional[Dict[str, Any]] = None  # Clarification for ambiguous expense slots
     saved_plots: List[Dict[str, Any]] = []
     active_language: str = "ta"
+    active_view: str = "overview"
+    active_filters: Dict[str, Any] = {
+        "date_range": "30d",
+        "days": 30,
+        "crop": None,
+        "district": None,
+        "category": None,
+        "payment_status": None,
+    }
     history: List[Dict[str, str]] = []
 
     def hydrate_from_farm_memory(self) -> None:
@@ -513,6 +523,125 @@ class SemanticRuleExtractor:
                 intent="undo_bookkeeping",
                 tool_name="undo_bookkeeping",
                 arguments={},
+                provider="rule_engine",
+            )
+
+        # 1B-Nav. Voice Dashboard View Navigation, Filtering & Date-Range Switching
+        nav_view_patterns = {
+            "overview": [
+                "முகப்பு", "ஓவர்வியூ", "சுருக்கம்", "முதல் பக்கம்", "டேஷ்போர்டு",
+                "overview", "dashboard", "home view", "home screen", "go home", "open home",
+            ],
+            "advisory": [
+                "பயிர் ஆலோசனை", "ஆலோசனை பக்கம்", "ஆலோசனை டேப்", "advisory view",
+                "advisory tab", "crop advisory view", "open advisory", "go to advisory",
+                "open crop advisory", "show advisory",
+            ],
+            "weather": [
+                "வானிலை பக்கம்", "வானிலை டேப்", "வானிலை திரை", "weather view",
+                "weather tab", "open weather", "go to weather", "show weather view",
+            ],
+            "market": [
+                "சந்தை பக்கம்", "மார்க்கெட் பக்கம்", "சந்தை டேப்", "சந்தை திரை",
+                "market view", "mandi view", "market tab", "open market", "go to market",
+                "show market view", "open mandi",
+            ],
+            "expenses": [
+                "செலவு பக்கம்", "செலவுகள் பக்கம்", "செலவு டேப்", "expenses view",
+                "expense view", "expenses tab", "expense tab", "open expenses",
+                "go to expenses", "show expenses view", "open expense",
+            ],
+            "revenue": [
+                "வருவாய் பக்கம்", "விற்பனை பக்கம்", "வருவாய் டேப்", "விற்பனை டேப்",
+                "revenue view", "sales view", "revenue tab", "sales tab",
+                "open revenue", "go to revenue", "open sales", "go to sales",
+                "show revenue view", "show sales view",
+            ],
+            "profit": [
+                "லாபம் பக்கம்", "லாப நஷ்டம் பக்கம்", "லாப டேப்", "profit view",
+                "profit tab", "open profit", "go to profit", "profit and loss view",
+                "show profit view", "open profit and loss",
+            ],
+        }
+        matched_nav_view = None
+        for v_key, v_phrases in nav_view_patterns.items():
+            if has_any(v_phrases):
+                matched_nav_view = v_key
+                break
+
+        explicit_date_range = None
+        explicit_days = None
+        if has_any(["கடந்த 7 நாட்கள்", "7 நாட்கள்", "இந்த வாரம்", "last 7 days", "past 7 days", "last week", "this week", "7 days"]):
+            explicit_date_range, explicit_days = "7d", 7
+        elif has_any(["கடந்த 90 நாட்கள்", "90 நாட்கள்", "இந்த பருவம்", "காலாண்டு", "last 90 days", "90 days", "this quarter", "this season"]):
+            explicit_date_range, explicit_days = "90d", 90
+        elif has_any(["எல்லா நாட்களும்", "அனைத்து நாட்களும்", "முழு கணக்கு", "all time", "lifetime"]):
+            explicit_date_range, explicit_days = "all", None
+        elif has_any(["கடந்த 30 நாட்கள்", "30 நாட்கள்", "இந்த மாதம்", "last 30 days", "30 days", "this month"]):
+            explicit_date_range, explicit_days = "30d", 30
+        elif has_any(["இன்றைய", "today only", "for today"]) or (has_any(["இன்று", "today"]) and has_any(["வடிகட்டு", "மட்டும்", "காட்டு", "filter", "show"])):
+            explicit_date_range, explicit_days = "today", 1
+
+        is_clear_filter = has_any([
+            "clear filter", "clear filters", "reset filter", "reset filters",
+            "remove filter", "வடிகட்டி நீக்கு", "வடிகட்டியை நீக்கு", "எல்லாம் காட்டு",
+        ])
+        is_explicit_filter = has_any([
+            "filter by", "filter ", "show only", "only ", "வடிகட்டு", "மட்டும் காட்டு", "மட்டும்",
+        ])
+        has_write_or_direct_action = has_any([
+            "வாங்கினேன்", "செலவு செய்தேன்", "செலவாச்சு", "கொடுத்தேன்", "விற்றேன்", "வித்தேன்",
+            "spent", "bought", "paid", "sold", "நினைவில்", "remember", "delete", "நீக்கு", "அழி",
+            "உரம்", "fertilizer", "மழை", "rain", "பூச்சி", "pest", "நோய்", "disease",
+        ])
+
+        if matched_nav_view or is_clear_filter or ((explicit_date_range or is_explicit_filter) and not has_write_or_direct_action):
+            target_view = matched_nav_view or context.active_view or "overview"
+            cur = dict(context.active_filters or {})
+            explicit_crop = extract_crop_from_text(text)
+            explicit_dist = _extract_district(text, SessionContext()) if any(p in t for p in ["thanjavur", "madurai", "coimbatore", "salem", "trichy", "erode", "தஞ்சாவூர்", "மதுரை", "கோவை", "சேலம்", "திருச்சி", "ஈரோடு", "pollachi", "oddanchatram", "ottanchathiram", "attur"]) else None
+            unpaid_flag = "unpaid_or_partial" if has_any(["unpaid only", "பாக்கி மட்டும்", "பாக்கி உள்ளவை மட்டும்"]) else None
+
+            if not matched_nav_view and explicit_date_range and target_view == "overview" and has_any(["செலவு", "expense", "expenses"]):
+                target_view = "expenses"
+            elif not matched_nav_view and explicit_date_range and target_view == "overview" and has_any(["விற்பனை", "வருவாய்", "sales", "revenue"]):
+                target_view = "revenue"
+            elif not matched_nav_view and explicit_date_range and target_view == "overview" and has_any(["லாபம்", "profit"]):
+                target_view = "profit"
+            elif not matched_nav_view and unpaid_flag and target_view == "overview":
+                target_view = "revenue"
+
+            nav_args: Dict[str, Any] = {
+                "view": target_view,
+                "clear_filters": is_clear_filter,
+            }
+            if not is_clear_filter:
+                if explicit_crop:
+                    nav_args["crop"] = explicit_crop
+                elif cur.get("crop") and not matched_nav_view:
+                    nav_args["crop"] = cur.get("crop")
+
+                if explicit_dist:
+                    nav_args["district"] = explicit_dist
+                elif cur.get("district") and not matched_nav_view:
+                    nav_args["district"] = cur.get("district")
+
+                if explicit_date_range:
+                    nav_args["date_range"] = explicit_date_range
+                    if explicit_days is not None:
+                        nav_args["days"] = explicit_days
+                elif cur.get("date_range"):
+                    nav_args["date_range"] = cur.get("date_range")
+                    if cur.get("days") is not None:
+                        nav_args["days"] = cur.get("days")
+
+                if unpaid_flag:
+                    nav_args["payment_status"] = unpaid_flag
+
+            return IntentExtractionResult(
+                intent="navigate_dashboard",
+                tool_name="navigate_dashboard",
+                arguments=nav_args,
                 provider="rule_engine",
             )
 
@@ -1045,6 +1174,7 @@ async def extract_intent_with_llm(
             "update_farm_memory",
             "get_farm_memory",
             "delete_farm_memory",
+            "navigate_dashboard",
         )
     ):
         if rule_res.is_confirmation_response or rule_res.tool_name:

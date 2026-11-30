@@ -3,12 +3,13 @@ import VoiceOrb from './components/VoiceOrb';
 import Transcript from './components/Transcript';
 import StatusIndicator from './components/StatusIndicator';
 import LanguageBadge from './components/LanguageBadge';
-import AgriculturalCard from './components/AgriculturalCard';
+import DashboardNav from './components/DashboardNav';
+import DashboardViews from './components/DashboardViews';
 import { useVoiceLoop } from './hooks/useVoiceLoop';
 
 const LANGUAGES = [
-  { code: 'auto', label: 'Auto (Tamil + English / Tanglish)' },
-  { code: 'ta', label: 'தமிழ்' },
+  { code: 'auto', label: 'Auto (தமிழ் + English / Tanglish)' },
+  { code: 'ta', label: 'தமிழ் (Tamil)' },
   { code: 'en', label: 'English' },
 ];
 
@@ -24,18 +25,24 @@ export default function App() {
     error,
     activeStt,
     sttLabel,
-    whisperModel,
     isLocalDiscovered,
     wisprConfigured,
-    keyStatus,
     ttsEngineLabel,
     detectedTamilVoice,
     currentCard,
     pendingConfirmation,
     providerInfo,
+    activeView,
+    viewFilters,
+    dashboardSnapshot,
+    loadingSnapshot,
+    dataGovKeyStatus,
     start,
     stop,
     changeLanguage,
+    selectView,
+    updateFilters,
+    clearFilters,
   } = useVoiceLoop();
 
   const handleActivate = useCallback(() => {
@@ -53,118 +60,146 @@ export default function App() {
     }
   }, [isActivated, state, start, stop, handleActivate]);
 
+  const savedProfile = dashboardSnapshot?.memory?.profile;
+  const savedLocation = savedProfile?.location_name || savedProfile?.district;
+
   return (
-    <div className="min-h-screen bg-gradient-to-b from-agri-green-800 via-agri-green-700 to-agri-green-900 flex flex-col items-center justify-between px-4 py-6 select-none">
-      {/* Header */}
-      <header className="text-center w-full max-w-sm">
-        <h1 className="text-2xl font-bold text-agri-cream-100 tracking-wide">
-          🌾 Vivasayi AI
-        </h1>
-        <p className="text-xs text-agri-green-200 mt-0.5">
-          Voice Agricultural Assistant
-        </p>
+    <div className="min-h-screen bg-agri-cream-50 text-agri-green-950 flex flex-col">
+      {/* Forest-Green Header + Always-Visible Voice Control Dock */}
+      <header className="bg-gradient-to-br from-agri-green-950 via-agri-green-900 to-agri-green-800 text-agri-cream-50 border-b-4 border-agri-green-700 shadow-lg">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 space-y-4">
+          {/* Top Branding & Honest Provider Status Row */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <span className="text-3xl sm:text-4xl" aria-hidden="true">🌾</span>
+              <div>
+                <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-agri-cream-50">
+                  விவசாயி AI • Vivasayi Dashboard
+                </h1>
+                <p className="text-sm text-agri-green-200 font-medium">
+                  Voice-First Farm Intelligence (Tamil • English • Tanglish)
+                  {savedLocation ? ` • 📍 ${savedLocation}` : ''}
+                </p>
+              </div>
+            </div>
 
-        {isActivated && (
-          <div className="flex flex-col items-center gap-1.5 mt-2">
-            <LanguageBadge
-              languages={LANGUAGES}
-              currentLanguage={currentLanguage}
-              onChangeLanguage={changeLanguage}
-            />
+            <div className="flex flex-wrap items-center gap-2">
+              <LanguageBadge
+                languages={LANGUAGES}
+                currentLanguage={currentLanguage}
+                onChangeLanguage={changeLanguage}
+              />
+            </div>
+          </div>
 
-            {/* Provider Badges - Honest & Accurate */}
-            <div className="flex flex-col items-center gap-1 mt-1 w-full">
-              {/* STT Provider Badge */}
-              <div className="inline-flex items-center gap-1.5 text-[10px] font-medium px-2.5 py-0.5 rounded-full border bg-agri-green-950/60 text-agri-green-200 border-agri-green-600/40 max-w-full truncate">
-                <span
-                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${activeStt === 'faster-whisper'
+          {/* Honest Provider & Key Status Bar */}
+          <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm">
+            <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-agri-green-950/70 border border-agri-green-600/50 text-agri-cream-100 font-semibold">
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  activeStt === 'faster-whisper'
                     ? 'bg-emerald-400'
                     : activeStt === 'wispr'
                       ? 'bg-blue-400'
                       : 'bg-amber-400'
-                    }`}
-                />
-                <span className="truncate">
-                  STT: {sttLabel}
-                  {isLocalDiscovered ? ' • Cached' : ''}
-                </span>
-              </div>
+                }`}
+              />
+              STT: {sttLabel}
+              {isLocalDiscovered ? ' (Cached)' : ''}
+            </span>
 
-              {/* TTS Voice Badge */}
-              <div className="inline-flex items-center gap-1.5 text-[9px] font-medium px-2 py-0.5 rounded-full border bg-agri-green-950/40 text-agri-cream-200/90 border-agri-green-700/30 max-w-full truncate">
-                <span className={`w-1 h-1 rounded-full shrink-0 ${detectedTamilVoice ? 'bg-emerald-400' : 'bg-yellow-400'}`} />
-                <span className="truncate">
-                  TTS: {detectedTamilVoice ? `Tamil (${detectedTamilVoice.name})` : ttsEngineLabel}
-                </span>
-              </div>
+            <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-agri-green-950/70 border border-agri-green-600/50 text-agri-cream-100 font-semibold">
+              <span className={`w-2 h-2 rounded-full ${detectedTamilVoice ? 'bg-emerald-400' : 'bg-amber-300'}`} />
+              TTS: {detectedTamilVoice ? `Tamil (${detectedTamilVoice.name})` : ttsEngineLabel}
+            </span>
 
-              {/* NLU & Backend Tool Engine Badge */}
-              {providerInfo?.nlu && (
-                <div className="inline-flex items-center gap-1.5 text-[9px] font-medium px-2 py-0.5 rounded-full border bg-agri-green-950/40 text-emerald-300 border-agri-green-700/30 max-w-full truncate">
-                  <span className="w-1 h-1 rounded-full bg-emerald-400 shrink-0" />
-                  <span className="truncate">NLU: {providerInfo.nlu}</span>
+            {providerInfo?.nlu && (
+              <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-agri-green-950/70 border border-emerald-500/40 text-emerald-200 font-semibold">
+                <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                NLU: {providerInfo.nlu}
+              </span>
+            )}
+
+            {!wisprConfigured && (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-200 font-semibold">
+                Wispr Flow: Key not set
+              </span>
+            )}
+
+            {dataGovKeyStatus === 'Key not set' && (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-200 font-semibold">
+                AGMARKNET API: Key not set
+              </span>
+            )}
+          </div>
+
+          {/* Voice Control Dock: Orb + Listening/Speaking Indicator + Live Transcript */}
+          <div className="bg-agri-green-950/50 border border-agri-green-700/60 rounded-2xl p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
+            <div className="lg:col-span-5 flex items-center gap-4">
+              <VoiceOrb
+                state={isActivated ? state : 'idle'}
+                onClick={handleOrbClick}
+                size={isActivated ? 'md' : 'lg'}
+              />
+              <div className="space-y-2 min-w-0">
+                <StatusIndicator state={isActivated ? state : 'idle'} isActivated={isActivated} />
+                {!isActivated ? (
+                  <p className="text-sm sm:text-base text-agri-cream-200 font-medium leading-snug">
+                    மைக்ரோஃபோன் அனுமதிக்கு ஒருமுறை தொடவும். அதன் பிறகு முழுமையாகக் குரலால் மட்டுமே இயக்கலாம்.
+                  </p>
+                ) : (
+                  <p className="text-xs sm:text-sm text-agri-green-200 font-medium">
+                    Hands-free continuous listening active — no clicking required. Say &quot;Repeat&quot;, &quot;Stop&quot;, or any view name.
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="lg:col-span-7 space-y-2">
+              {isActivated && pendingConfirmation && (
+                <div className="bg-amber-400 text-agri-green-950 rounded-xl px-4 py-2.5 text-sm sm:text-base font-extrabold shadow-md animate-pulse">
+                  🗣️ வாய்மொழி உறுதிப்படுத்தல் தேவை: &quot;ஆம் / சரி&quot; அல்லது &quot;வேண்டாம்&quot; என்று சொல்லுங்கள்
                 </div>
               )}
 
-              {/* Optional Wispr Key status if not configured */}
-              {!wisprConfigured && (
-                <div className="text-[9px] text-amber-300/80">
-                  Wispr Flow: Key not set (retaining Faster-Whisper / Web Speech)
+              <Transcript
+                partial={partialTranscript}
+                final_text={finalTranscript}
+                assistantText={assistantText}
+                state={isActivated ? state : 'idle'}
+              />
+
+              {error && (
+                <div className="bg-red-900/80 border border-red-400 text-red-100 text-sm font-semibold rounded-xl px-4 py-2">
+                  {error}
                 </div>
               )}
             </div>
           </div>
-        )}
+        </div>
       </header>
 
-      {/* Center: Orb + Status */}
-      <main className="flex-1 flex flex-col items-center justify-center w-full max-w-sm gap-5 my-2">
-        <VoiceOrb state={isActivated ? state : 'idle'} onClick={handleOrbClick} />
-        <StatusIndicator state={isActivated ? state : 'idle'} isActivated={isActivated} />
+      {/* Main Warm-Cream Accessible Dashboard Body */}
+      <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+        <DashboardNav
+          activeView={activeView}
+          filters={viewFilters}
+          onSelectView={selectView}
+          onChangeFilter={updateFilters}
+          onClearFilters={clearFilters}
+        />
 
-        {!isActivated && (
-          <p className="text-agri-cream-200 text-center text-xs animate-pulse-slow">
-            Tap the orb to begin speaking
-          </p>
-        )}
+        <DashboardViews
+          activeView={activeView}
+          snapshot={dashboardSnapshot}
+          currentCard={currentCard}
+          pendingConfirmation={pendingConfirmation}
+          loadingSnapshot={loadingSnapshot}
+        />
       </main>
 
-      {/* Bottom: Agricultural Cards & Transcript */}
-      <footer className="w-full max-w-sm space-y-2.5 min-h-[110px]">
-        {/* Pending Financial Confirmation Voice Banner */}
-        {isActivated && pendingConfirmation && (
-          <div className="bg-amber-500/20 border border-amber-400/60 rounded-xl p-2.5 text-center text-xs text-amber-200 animate-pulse font-medium shadow-lg">
-            🗣️ வாய்மொழி உறுதிப்படுத்தல்: <span className="font-bold underline">"ஆம் / சரி"</span> அல்லது <span className="font-bold underline">"வேண்டாம்"</span> என்று சொல்லுங்கள்
-          </div>
-        )}
-
-        {/* Structured UI Response Card */}
-        {isActivated && currentCard && (
-          <AgriculturalCard card={currentCard} pendingConfirmation={pendingConfirmation} />
-        )}
-
-        {/* Spoken Transcript */}
-        {isActivated && (
-          <Transcript
-            partial={partialTranscript}
-            final_text={finalTranscript}
-            assistantText={assistantText}
-            state={state}
-          />
-        )}
-
-        {error && (
-          <div className="bg-red-900/50 text-red-200 text-xs rounded-lg p-2.5 text-center">
-            {error}
-          </div>
-        )}
-
-        {/* Demo banner */}
-        <div className="text-center">
-          <span className="text-[10px] text-agri-green-400/60 uppercase tracking-widest">
-            Hands-Free Continuous Voice Loop
-          </span>
-        </div>
+      <footer className="border-t border-agri-green-800/15 bg-agri-cream-100 py-4 px-6 text-center text-xs sm:text-sm text-agri-green-900/80 font-medium">
+        Vivasayi AI • Accessible Cream &amp; Forest-Green Voice Dashboard • SQLite Volume Persistence (`vivasayi_data`)
       </footer>
     </div>
   );

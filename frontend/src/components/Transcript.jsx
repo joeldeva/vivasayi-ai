@@ -11,54 +11,50 @@ export default function Transcript({ partial = '', final_text = '', assistantTex
 
   const hasContent = partial || final_text || assistantText;
 
-  if (!hasContent && state === 'idle') return null;
-
   return (
     <div
       ref={containerRef}
-      className="bg-agri-green-900/40 backdrop-blur-sm rounded-2xl p-4 max-h-40 overflow-y-auto border border-agri-green-600/20"
+      className="bg-agri-cream-50 text-agri-green-950 rounded-2xl p-4 max-h-56 overflow-y-auto border-2 border-agri-green-700/20 shadow-inner space-y-3"
     >
-      {/* User's final transcript */}
       {final_text && (
-        <div className="mb-2">
-          <span className="text-[10px] uppercase tracking-wider text-agri-green-400/60 font-medium">
-            You said:
+        <div>
+          <span className="text-xs uppercase tracking-wider text-agri-green-700 font-bold">
+            நீங்கள் சொன்னது (You said):
           </span>
-          <p className="text-agri-cream-100 text-sm mt-0.5 leading-relaxed">
+          <p className="text-agri-green-950 text-base font-medium mt-1 leading-relaxed">
             {final_text}
           </p>
         </div>
       )}
 
-      {/* Partial (live) transcript */}
       {partial && !final_text && (
         <div>
-          <span className="text-[10px] uppercase tracking-wider text-agri-green-400/60 font-medium">
-            Hearing:
+          <span className="text-xs uppercase tracking-wider text-agri-green-700 font-bold">
+            கேட்கிறது (Hearing):
           </span>
-          <p className="text-agri-cream-200/80 text-sm mt-0.5 italic leading-relaxed">
+          <p className="text-agri-green-800 text-base mt-1 italic leading-relaxed">
             {partial}
-            <span className="inline-block w-0.5 h-4 bg-agri-green-400 ml-1 animate-pulse align-middle" />
+            <span className="inline-block w-1 h-5 bg-agri-green-600 ml-1 animate-pulse align-middle" />
           </p>
         </div>
       )}
 
-      {/* Assistant response */}
       {assistantText && (
-        <div className="mt-2 pt-2 border-t border-agri-green-600/20">
-          <span className="text-[10px] uppercase tracking-wider text-agri-green-400/60 font-medium">
-            Vivasayi:
+        <div className={final_text || partial ? 'pt-3 border-t border-agri-green-800/15' : ''}>
+          <span className="text-xs uppercase tracking-wider text-agri-green-800 font-bold">
+            விவசாயி AI (Response):
           </span>
-          <p className="text-agri-cream-100 text-sm mt-0.5 leading-relaxed">
+          <p className="text-agri-green-950 text-base font-semibold mt-1 leading-relaxed">
             {assistantText}
           </p>
         </div>
       )}
 
-      {/* Empty listening state */}
-      {!hasContent && state === 'listening' && (
-        <p className="text-agri-cream-200/40 text-sm text-center italic">
-          Listening for your voice...
+      {!hasContent && (
+        <p className="text-agri-green-800/80 text-base text-center py-2 font-medium">
+          {state === 'listening'
+            ? 'உங்கள் குரலுக்காக காத்திருக்கிறேன்... Listening for your voice...'
+            : 'இயக்கப்பட்டது. தமிழ் அல்லது ஆங்கிலத்தில் பேசுங்கள்.'}
         </p>
       )}
     </div>
