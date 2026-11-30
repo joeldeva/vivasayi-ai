@@ -245,6 +245,7 @@ async def execute_farmer_command(
 async def health():
     active_id, active_label, details = resolve_stt_provider()
     ollama_ok, _ = await check_ollama_status()
+    data_gov_key = os.getenv("DATA_GOV_API_KEY", "").strip()
     return {
         "status": "ok",
         "stt_provider": STT_PROVIDER,
@@ -252,6 +253,8 @@ async def health():
         "active_stt_label": active_label,
         "wispr_configured": bool(WISPR_API_KEY),
         "key_status": "configured" if WISPR_API_KEY else "Key not set",
+        "data_gov_configured": bool(data_gov_key),
+        "data_gov_key_status": "configured" if data_gov_key else "Key not set",
         "faster_whisper_available": whisper_engine.is_available(),
         "whisper_details": details,
         "ollama_available": ollama_ok,
@@ -265,12 +268,15 @@ async def get_config():
     """Return client-safe configuration with real active provider data and tools schema."""
     active_id, active_label, details = resolve_stt_provider()
     ollama_ok, _ = await check_ollama_status()
+    data_gov_key = os.getenv("DATA_GOV_API_KEY", "").strip()
     return {
         "stt_provider": STT_PROVIDER,
         "active_stt": active_id,
         "active_stt_label": active_label,
         "wispr_configured": bool(WISPR_API_KEY),
         "key_status": "configured" if WISPR_API_KEY else "Key not set",
+        "data_gov_configured": bool(data_gov_key),
+        "data_gov_key_status": "configured" if data_gov_key else "Key not set",
         "supported_languages": ["en", "ta", "auto"],
         "default_language": "auto",
         "faster_whisper_info": details if active_id == "faster-whisper" else None,

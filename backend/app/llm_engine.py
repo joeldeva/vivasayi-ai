@@ -125,8 +125,55 @@ def _extract_crop(text: str, context: SessionContext) -> Optional[str]:
         return "cotton"
     if any(k in t for k in ["வாழை", "banana"]):
         return "banana"
+    if any(k in t for k in ["நிலக்கடலை", "வேர்க்கடலை", "groundnut", "peanut"]):
+        return "groundnut"
+    if any(k in t for k in ["மக்காச்சோளம்", "maize", "corn"]):
+        return "maize"
+    if any(k in t for k in ["கத்திரிக்காய்", "brinjal", "eggplant"]):
+        return "brinjal"
     # Fallback to session context if available
     return context.last_crop
+
+
+MARKET_PLACE_ALIASES = {
+    "oddanchatram": "Oddanchatram", "ஒட்டன்சத்திரம்": "Oddanchatram",
+    "koyambedu": "Koyambedu", "கோயம்பேடு": "Koyambedu",
+    "paravai": "Paravai", "பரவை": "Paravai",
+    "rajapalayam": "Rajapalayam", "ராஜபாளையம்": "Rajapalayam",
+    "tindivanam": "Tindivanam", "திண்டிவனம்": "Tindivanam",
+    "udumalpet": "Udumalpet", "உடுமலைப்பேட்டை": "Udumalpet",
+    "kumbakonam": "Kumbakonam", "கும்பகோணம்": "Kumbakonam",
+    "madurai": "Madurai", "மதுரை": "Madurai",
+    "erode": "Erode", "ஈரோடு": "Erode",
+    "salem": "Salem", "சேலம்": "Salem",
+    "thanjavur": "Thanjavur", "தஞ்சாவூர்": "Thanjavur",
+    "trichy": "Trichy", "tiruchirappalli": "Trichy", "திருச்சி": "Trichy",
+    "dindigul": "Dindigul", "திண்டுக்கல்": "Dindigul",
+    "tiruppur": "Tiruppur", "திருப்பூர்": "Tiruppur",
+    "theni": "Theni", "தேனி": "Theni",
+    "perambalur": "Perambalur", "பெரம்பலூர்": "Perambalur",
+    "attur": "Attur", "ஆத்தூர்": "Attur",
+}
+
+
+def _extract_market_and_district(text: str) -> tuple:
+    """Extract explicit market and district names spoken in the current utterance."""
+    from .tools.weather_geo import TAMIL_NADU_GAZETTEER
+    t = text.lower().strip()
+    market_match = None
+    for m_key, m_val in MARKET_PLACE_ALIASES.items():
+        if m_key in t:
+            market_match = m_val
+            break
+
+    district_match = None
+    sorted_places = sorted(TAMIL_NADU_GAZETTEER.keys(), key=lambda x: len(x), reverse=True)
+    for place in sorted_places:
+        if place in t:
+            district_match = TAMIL_NADU_GAZETTEER[place]["district"]
+            break
+
+    return market_match, district_match
 
 
 def _extract_location(text: str, context: SessionContext) -> Optional[str]:
@@ -357,15 +404,16 @@ class SemanticRuleExtractor:
             )
 
         # 6. Market prices: விலை, ரேட், சந்தை, மார்க்கெட், price, rate, mandi, market
-        if has_any(["விலை", "ரேட்", "சந்தை", "மார்க்கெட்", "விற்பனை விலை", "price", "rate", "mandi", "market", "rates"]):
+        if has_any(["விலை", "ரேட்", "சந்தை", "மார்க்கெட்", "விற்பனை விலை", "agmarknet", "price", "rate", "mandi", "market", "rates", "compare"]):
             crop = _extract_crop(text, context)
+            market_name, explicit_district = _extract_market_and_district(text)
             args = {}
             if crop:
                 args["crop"] = crop
-            for m_key in ["oddanchatram", "ஒட்டன்சத்திரம்", "koyambedu", "கோயம்பேடு", "madurai", "மதுரை", "erode", "ஈரோடு"]:
-                if m_key in t:
-                    args["market"] = m_key
-                    break
+            if market_name:
+                args["market"] = market_name
+            if explicit_district:
+                args["district"] = explicit_district
 
             return IntentExtractionResult(
                 intent="get_market_prices",

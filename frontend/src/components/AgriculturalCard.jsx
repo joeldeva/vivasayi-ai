@@ -168,44 +168,145 @@ export default function AgriculturalCard({ card, pendingConfirmation = false }) 
         </div>
       )}
 
-      {/* Market Price Card */}
+      {/* Market Price & AGMARKNET Comparison Card */}
       {type === 'market_price' && (
         <div className="space-y-2.5 text-xs">
-          <div className="bg-agri-green-900/40 p-3 rounded-xl flex items-center justify-between">
-            <div>
-              <div className="text-[10px] uppercase text-agri-green-300/80 font-medium">
-                {data.mandi_ta}
-              </div>
-              <div className="text-xl font-bold text-amber-200 mt-0.5">
-                ₹{data.modal_price?.toLocaleString()}
-                <span className="text-xs font-normal text-agri-cream-200/70 ml-1">
-                  / {data.unit_ta}
-                </span>
-              </div>
-              <div className="text-[10px] text-agri-cream-200/80 mt-0.5">
-                வரம்பு: ₹{data.min_price?.toLocaleString()} - ₹{data.max_price?.toLocaleString()}
-              </div>
-            </div>
-
-            <div className="text-right">
-              <span
-                className={`inline-block px-2 py-1 rounded-lg text-[10px] font-bold ${
-                  data.trend === 'up'
-                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                    : data.trend === 'stable'
-                    ? 'bg-blue-500/20 text-blue-300 border border-blue-500/40'
-                    : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                }`}
-              >
-                {data.trend === 'up' ? '▲ விலை உயர்வு' : data.trend === 'stable' ? '● சீரான விலை' : '▼ விலை குறைவு'}
+          {/* Truthful Source & API Key Status Banner */}
+          {!data.is_live ? (
+            <div className="bg-amber-500/15 border border-amber-500/40 rounded-lg px-2.5 py-1.5 flex items-center justify-between text-[10px] text-amber-200 gap-2">
+              <span className="font-semibold">
+                {data.api_key_status === 'Key not set'
+                  ? '🔑 API Key not set • பதிவிறக்க தரவு'
+                  : `⚠️ ${data.api_key_status}`}
+              </span>
+              <span className="font-mono text-[9px] shrink-0 bg-amber-950/60 px-1.5 py-0.5 rounded">
+                தேதி: {data.dataset_date}
               </span>
             </div>
-          </div>
+          ) : (
+            <div className="flex items-center justify-between text-[10px] text-emerald-300 px-1">
+              <span className="font-semibold">🟢 AGMARKNET Live (data.gov.in)</span>
+              <span>📅 {data.arrival_date || data.dataset_date}</span>
+            </div>
+          )}
 
-          <div className="bg-agri-green-900/60 border border-agri-green-700/50 rounded-xl p-2.5">
+          {/* Primary Highlighted Market Box */}
+          {data.modal_price > 0 && (
+            <div className="bg-agri-green-900/40 border border-agri-green-700/40 p-3 rounded-xl space-y-2">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="text-[11px] font-bold text-agri-cream-100">
+                    {data.mandi_ta}
+                  </div>
+                  <div className="text-[10px] text-agri-green-300/90">
+                    {data.district ? `${data.district} • ` : ''}{data.variety} ({data.grade || 'FAQ'})
+                  </div>
+                </div>
+                <span className="text-[9px] px-1.5 py-0.5 rounded bg-agri-green-800/80 text-agri-green-200 shrink-0">
+                  📅 {data.arrival_date || data.dataset_date}
+                </span>
+              </div>
+
+              {/* Normalized Dual Unit Readout: Quintal & Kg */}
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <div className="bg-agri-green-950/60 border border-agri-green-700/30 rounded-lg p-2">
+                  <div className="text-[9px] uppercase text-agri-green-300">குவிண்டால் (100 Kg)</div>
+                  <div className="text-lg font-bold text-amber-200">
+                    ₹{(data.per_quintal?.modal ?? data.modal_price)?.toLocaleString()}
+                  </div>
+                  <div className="text-[9px] text-agri-cream-200/70">
+                    ₹{(data.per_quintal?.min ?? data.min_price)?.toLocaleString()} – ₹{(data.per_quintal?.max ?? data.max_price)?.toLocaleString()}
+                  </div>
+                </div>
+                <div className="bg-agri-green-950/60 border border-agri-green-700/30 rounded-lg p-2">
+                  <div className="text-[9px] uppercase text-agri-green-300">கிலோ (1 Kg)</div>
+                  <div className="text-lg font-bold text-emerald-300">
+                    ₹{data.per_kg?.modal ?? (data.modal_price / 100).toFixed(2)}
+                  </div>
+                  <div className="text-[9px] text-agri-cream-200/70">
+                    ₹{data.per_kg?.min ?? (data.min_price / 100).toFixed(2)} – ₹{data.per_kg?.max ?? (data.max_price / 100).toFixed(2)}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Automatic Cross-Market Comparison Table */}
+          {data.comparison_rows && data.comparison_rows.length > 0 && (
+            <div className="bg-agri-green-900/50 border border-agri-green-700/40 rounded-xl overflow-hidden">
+              <div className="px-2.5 py-1.5 bg-agri-green-950/60 border-b border-agri-green-700/40 flex items-center justify-between">
+                <span className="text-[10px] font-bold uppercase text-emerald-300 tracking-wider">
+                  📊 சந்தை விலை ஒப்பீட்டு அட்டவணை (Comparison Table)
+                </span>
+                <span className="text-[9px] text-agri-green-300">
+                  {data.comparison_rows.length} சந்தைகள்
+                </span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-[10px]">
+                  <thead>
+                    <tr className="bg-agri-green-950/40 text-agri-green-300 border-b border-agri-green-800/60">
+                      <th className="py-1.5 px-2 font-semibold">சந்தை / மாவட்டம்</th>
+                      <th className="py-1.5 px-2 font-semibold">ரகம்</th>
+                      <th className="py-1.5 px-2 font-semibold text-right">₹/Qtl</th>
+                      <th className="py-1.5 px-2 font-semibold text-right">₹/Kg</th>
+                      <th className="py-1.5 px-2 font-semibold text-right">தேதி</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-agri-green-800/40">
+                    {data.comparison_rows.map((row, idx) => {
+                      const isBest = row.market === data.best_market && row.modal_price === Math.max(...data.comparison_rows.map(r => r.modal_price));
+                      return (
+                        <tr
+                          key={idx}
+                          className={isBest ? 'bg-emerald-900/30 text-emerald-100' : 'text-agri-cream-200'}
+                        >
+                          <td className="py-1.5 px-2">
+                            <div className="font-semibold flex items-center gap-1">
+                              {isBest && <span title="Highest Price">⭐</span>}
+                              <span>{row.market}</span>
+                            </div>
+                            <div className="text-[9px] text-agri-green-300/80">{row.district}</div>
+                          </td>
+                          <td className="py-1.5 px-2 text-[9px] text-agri-cream-200/90">
+                            {row.variety}
+                          </td>
+                          <td className="py-1.5 px-2 text-right font-bold text-amber-200 whitespace-nowrap">
+                            ₹{row.per_quintal?.modal?.toLocaleString()}
+                          </td>
+                          <td className="py-1.5 px-2 text-right font-semibold text-emerald-300 whitespace-nowrap">
+                            ₹{row.per_kg?.modal}
+                          </td>
+                          <td className="py-1.5 px-2 text-right text-[9px] text-agri-green-300 whitespace-nowrap">
+                            {row.arrival_date}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* Market Advisory & Attribution */}
+          <div className="bg-agri-green-900/60 border border-agri-green-700/50 rounded-xl p-2.5 space-y-1.5">
             <p className="text-[11px] text-agri-cream-100 leading-snug">
               {data.advisory_ta}
             </p>
+            {data.source_url && (
+              <div className="pt-1 border-t border-agri-green-700/30 flex items-center justify-between text-[9px] text-agri-green-300">
+                <span className="truncate">{data.source_name || 'AGMARKNET / data.gov.in'}</span>
+                <a
+                  href={data.source_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-amber-300 hover:text-amber-200 underline shrink-0 ml-2"
+                >
+                  data.gov.in ↗
+                </a>
+              </div>
+            )}
           </div>
         </div>
       )}

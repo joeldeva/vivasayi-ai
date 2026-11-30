@@ -6,6 +6,8 @@ WORKDIR /app
 ENV HOST=0.0.0.0 \
     PORT=8000 \
     WISPR_API_KEY="" \
+    DATA_GOV_API_KEY="" \
+    DATA_GOV_RESOURCE_ID=9ef84268-d588-465a-a308-a864a43d0070 \
     STT_PROVIDER=faster-whisper \
     WHISPER_MODEL_SIZE=tiny \
     CORS_ORIGINS="*" \

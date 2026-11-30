@@ -1,212 +1,628 @@
+import os
+import csv
+import json
 import logging
-from typing import Dict, Any, Optional
-from .registry import registry, ParameterSchema
+from pathlib import Path
+from typing import Dict, Any, Optional, List
+import httpx
+
+from .registry import registry, ParameterSchema, ToolExecutionResult
+from .. import db
 
 logger = logging.getLogger("vivasayi.tools.market_data")
 
-# Real structured mandi market data aligned with Tamil Nadu Regulated Markets & Agmarknet
-MANDI_DATABASE = {
+# Safe environment variable defaults (Zero-Config compliant)
+DATA_GOV_RESOURCE_ID = os.getenv("DATA_GOV_RESOURCE_ID", "9ef84268-d588-465a-a308-a864a43d0070")
+DATA_GOV_CATALOG_URL = "https://data.gov.in/catalog/current-daily-price-various-commodities-various-markets-mandi"
+DEFAULT_SNAPSHOT_PATH = Path(__file__).resolve().parent.parent / "data" / "agmarknet_tn_snapshot.json"
+AGMARKNET_DATASET_PATH = Path(os.getenv("AGMARKNET_DATASET_PATH", str(DEFAULT_SNAPSHOT_PATH)))
+
+# Bilingual crop normalization map aligned with AGMARKNET commodity names
+COMMODITY_ALIASES: Dict[str, Dict[str, Any]] = {
     "paddy": {
+        "agmarknet_names": ["Paddy(Dhan)(Common)", "Paddy(Dhan)(Basmati)", "Rice"],
         "name_ta": "நெல்",
         "name_en": "Paddy / Rice",
-        "unit": "quintal",
-        "unit_ta": "குவிண்டால்",
-        "markets": {
-            "thanjavur": {"mandi": "Thanjavur DPC", "mandi_ta": "தஞ்சாவூர் நேரடி நெல் கொள்முதல் நிலையம்", "min": 2350, "max": 2480, "modal": 2420, "trend": "stable"},
-            "trichy": {"mandi": "Trichy Regulated Market", "mandi_ta": "திருச்சி ஒழுங்குமுறை விற்பனைக்கூடம்", "min": 2300, "max": 2450, "modal": 2380, "trend": "up"},
-            "madurai": {"mandi": "Madurai Market", "mandi_ta": "மதுரை தானிய சந்தை", "min": 2320, "max": 2460, "modal": 2400, "trend": "stable"},
-            "default": {"mandi": "Tamil Nadu State Average", "mandi_ta": "தமிழ்நாடு மாநில சராசரி", "min": 2350, "max": 2480, "modal": 2420, "trend": "stable"},
-        },
-        "advisory_ta": "அரசு கொள்முதல் நிலையங்களில் சன்ன ரக நெல்லுக்கு குவிண்டாலுக்கு ₹2,450 வரை விலை கிடைக்கிறது.",
-        "advisory_en": "Direct Purchase Centers offering up to ₹2,450/quintal for fine grain varieties.",
+        "preferred_unit": "quintal",
+        "advisory_ta": "அரசு நேரடி கொள்முதல் நிலையங்களில் ஈரப்பதம் 17% கீழ் இருந்தால் சிறந்த விலை கிடைக்கும்.",
+        "advisory_en": "Ensure moisture is below 17% at Direct Purchase Centers for optimal grade pricing.",
     },
     "tomato": {
+        "agmarknet_names": ["Tomato"],
         "name_ta": "தக்காளி",
         "name_en": "Tomato",
-        "unit": "kg",
-        "unit_ta": "கிலோ",
-        "crate_unit": "15kg crate",
-        "markets": {
-            "oddanchatram": {"mandi": "Oddanchatram Market", "mandi_ta": "ஒட்டன்சத்திரம் காந்தி காய்கறி சந்தை", "min": 28, "max": 42, "modal": 35, "trend": "up"},
-            "koyambedu": {"mandi": "Koyambedu Wholesale", "mandi_ta": "கோயம்பேடு காய்கறி மொத்த சந்தை", "min": 32, "max": 48, "modal": 40, "trend": "up"},
-            "madurai": {"mandi": "Madurai Paravai", "mandi_ta": "மதுரை பரவை காய்கறி சந்தை", "min": 26, "max": 38, "modal": 32, "trend": "stable"},
-            "salem": {"mandi": "Salem Market", "mandi_ta": "சேலம் உழவர் சந்தை", "min": 30, "max": 45, "modal": 38, "trend": "up"},
-            "default": {"mandi": "Oddanchatram Market", "mandi_ta": "ஒட்டன்சத்திரம் காந்தி காய்கறி சந்தை", "min": 28, "max": 42, "modal": 35, "trend": "up"},
-        },
-        "advisory_ta": "வரத்து குறைவு காரணமாக தக்காளி விலை உயர்ந்து வருகிறது. பறித்த காய்களை உடனடியாக சந்தைப்படுத்தலாம்.",
-        "advisory_en": "Tomato prices are firming up due to lower arrivals. Good window to harvest and market.",
+        "preferred_unit": "kg",
+        "advisory_ta": "தரம் பிரித்து பெட்டிகளில் அனுப்பினால் கோயம்பேடு மற்றும் ஒட்டன்சத்திரம் சந்தைகளில் கூடுதல் விலை கிடைக்கும்.",
+        "advisory_en": "Grade tomatoes by ripeness and size before dispatch to maximize returns across mandis.",
     },
     "onion": {
-        "name_ta": "சின்ன வெங்காயம்",
-        "name_en": "Small Onion / Shallots",
-        "unit": "kg",
-        "unit_ta": "கிலோ",
-        "markets": {
-            "dindigul": {"mandi": "Dindigul Onion Mandi", "mandi_ta": "திண்டுக்கல் வெங்காய சந்தை", "min": 45, "max": 65, "modal": 55, "trend": "stable"},
-            "trichy": {"mandi": "Trichy Wholesale", "mandi_ta": "திருச்சி காந்தி மார்க்கெட்", "min": 48, "max": 70, "modal": 58, "trend": "up"},
-            "koyambedu": {"mandi": "Koyambedu Market", "mandi_ta": "கோயம்பேடு மொத்த சந்தை", "min": 52, "max": 75, "modal": 62, "trend": "up"},
-            "default": {"mandi": "Dindigul Onion Mandi", "mandi_ta": "திண்டுக்கல் வெங்காய சந்தை", "min": 45, "max": 65, "modal": 55, "trend": "stable"},
-        },
-        "advisory_ta": "சின்ன வெங்காயத்திற்கு நிலையான தேவை உள்ளது. தரம் பிரித்து விற்பனை செய்தால் கூடுதல் விலை பெறலாம்.",
-        "advisory_en": "Steady demand for small onions. Grade well before selling to command premium prices.",
+        "agmarknet_names": ["Onion", "Onion Green"],
+        "name_ta": "வெங்காயம்",
+        "name_en": "Onion / Shallots",
+        "preferred_unit": "kg",
+        "advisory_ta": "சின்ன வெங்காயம் மற்றும் பெரிய வெங்காயத்தை ஈரம் உலர்த்தி தரம் பிரித்து விற்பனை செய்யவும்.",
+        "advisory_en": "Cure and grade shallots and bellary onions properly before mandi auction.",
     },
     "turmeric": {
+        "agmarknet_names": ["Turmeric"],
         "name_ta": "மஞ்சள்",
         "name_en": "Turmeric",
-        "unit": "quintal",
-        "unit_ta": "குவிண்டால்",
-        "markets": {
-            "erode": {"mandi": "Erode Turmeric Mandi", "mandi_ta": "ஈரோடு செம்மஞ்சள் சந்தை", "min": 13500, "max": 16200, "modal": 14800, "trend": "up"},
-            "salem": {"mandi": "Salem Regulated Market", "mandi_ta": "சேலம் ஒழுங்குமுறை சந்தை", "min": 13000, "max": 15800, "modal": 14400, "trend": "stable"},
-            "default": {"mandi": "Erode Turmeric Mandi", "mandi_ta": "ஈரோடு செம்மஞ்சள் சந்தை", "min": 13500, "max": 16200, "modal": 14800, "trend": "up"},
-        },
-        "advisory_ta": "ஈரோடு சந்தையில் விரலி மஞ்சள் குவிண்டால் ₹15,000 வரை விற்பனையாகிறது. சந்தை நிலவரம் சாதகமாக உள்ளது.",
-        "advisory_en": "Finger turmeric commanding up to ₹16,200/quintal in Erode. Bullish market conditions.",
+        "preferred_unit": "quintal",
+        "advisory_ta": "விரலி மஞ்சளுக்கு ஈரோடு மற்றும் சேலம் சந்தைகளில் நல்ல தேவை உள்ளது.",
+        "advisory_en": "Finger turmeric attracts premium bids at Erode and Salem regulated markets.",
     },
     "cotton": {
+        "agmarknet_names": ["Cotton"],
         "name_ta": "பருத்தி",
         "name_en": "Cotton",
-        "unit": "quintal",
-        "unit_ta": "குவிண்டால்",
-        "markets": {
-            "rajapalayam": {"mandi": "Rajapalayam Mandi", "mandi_ta": "ராஜபாளையம் பருத்தி சந்தை", "min": 6800, "max": 7800, "modal": 7300, "trend": "stable"},
-            "tiruppur": {"mandi": "Tiruppur Market", "mandi_ta": "திருப்பூர் ஒழுங்குமுறை சந்தை", "min": 7000, "max": 8000, "modal": 7500, "trend": "up"},
-            "default": {"mandi": "Tamil Nadu Regulated Average", "mandi_ta": "தமிழ்நாடு ஒழுங்குமுறை சந்தை", "min": 6900, "max": 7900, "modal": 7400, "trend": "stable"},
-        },
-        "advisory_ta": "பருத்தி ஈரம் இல்லாமல் உலர்த்தி விற்றால் அதிகபட்ச விலை பெறலாம்.",
-        "advisory_en": "Ensure proper drying to minimize moisture content and maximize sale price.",
+        "preferred_unit": "quintal",
+        "advisory_ta": "பருத்தி ஈரம் இல்லாமல் சுத்தமாக சேகரித்து விற்றால் அதிகபட்ச விலை பெறலாம்.",
+        "advisory_en": "Minimize trash and moisture content before auction to realize top modal price.",
     },
     "banana": {
-        "name_ta": "வாழைக்காய் / பழம்",
+        "agmarknet_names": ["Banana", "Banana - Green"],
+        "name_ta": "வாழை",
         "name_en": "Banana",
-        "unit": "tahr (bunch)",
-        "unit_ta": "தார்",
-        "markets": {
-            "trichy": {"mandi": "Trichy Banana Market", "mandi_ta": "திருச்சி வாழை சந்தை", "min": 350, "max": 550, "modal": 450, "trend": "stable"},
-            "thanjavur": {"mandi": "Thanjavur Market", "mandi_ta": "தஞ்சாவூர் சந்தை", "min": 320, "max": 500, "modal": 420, "trend": "stable"},
-            "default": {"mandi": "Trichy Banana Market", "mandi_ta": "திருச்சி வாழை சந்தை", "min": 350, "max": 550, "modal": 450, "trend": "stable"},
-        },
-        "advisory_ta": "பூவன் மற்றும் நேந்திரன் ரகங்களுக்கு நல்ல கிராக்கி உள்ளது.",
-        "advisory_en": "Good demand for Poovan and Nendran varieties.",
+        "preferred_unit": "kg",
+        "advisory_ta": "பூவன் மற்றும் நேந்திரன் ரகங்களுக்கு திருச்சி மற்றும் தஞ்சாவூர் சந்தைகளில் நல்ல கிராக்கி உள்ளது.",
+        "advisory_en": "Strong demand for Poovan and Nendran varieties in Delta markets.",
+    },
+    "groundnut": {
+        "agmarknet_names": ["Groundnut", "Groundnut pods (raw)"],
+        "name_ta": "நிலக்கடலை",
+        "name_en": "Groundnut",
+        "preferred_unit": "quintal",
+        "advisory_ta": "நன்கு காய்ந்த நிலக்கடலை காய்களுக்கு ஒழுங்குமுறை விற்பனைக்கூடங்களில் அதிக விலை கிடைக்கும்.",
+        "advisory_en": "Well-dried groundnut pods fetch higher bids in regulated market e-NAM auctions.",
+    },
+    "maize": {
+        "agmarknet_names": ["Maize"],
+        "name_ta": "மக்காச்சோளம்",
+        "name_en": "Maize",
+        "preferred_unit": "quintal",
+        "advisory_ta": "தீவன ஆலை தேவையால் மக்காச்சோளத்திற்கு சீரான விலை நிலவுகிறது.",
+        "advisory_en": "Consistent poultry and feed mill demand keeping maize prices steady.",
+    },
+    "brinjal": {
+        "agmarknet_names": ["Brinjal"],
+        "name_ta": "கத்திரிக்காய்",
+        "name_en": "Brinjal",
+        "preferred_unit": "kg",
+        "advisory_ta": "பூச்சி தாக்குதல் இல்லாத பளபளப்பான காய்களுக்கு அதிக வரவேற்பு உள்ளது.",
+        "advisory_en": "Borer-free glossy brinjals command top rates in wholesale auctions.",
     },
     "sugarcane": {
+        "agmarknet_names": ["Sugarcane"],
         "name_ta": "கரும்பு",
         "name_en": "Sugarcane",
-        "unit": "ton",
-        "unit_ta": "டன்",
-        "markets": {
-            "default": {"mandi": "TN Govt FRP / Sugar Mills", "mandi_ta": "அரசு பரிந்துரை விலை (FRP)", "min": 3150, "max": 3400, "modal": 3250, "trend": "stable"},
-        },
-        "advisory_ta": "அரசு நிர்ணயித்த நியாயமான மற்றும் ஆதாய விலை டன்னுக்கு ₹3,150 + போனஸ் ₹250 வழங்கப்படுகிறது.",
-        "advisory_en": "Statutory FRP is ₹3,150/ton with additional state incentive bonus.",
+        "preferred_unit": "quintal",
+        "advisory_ta": "அரசு பரிந்துரை விலை (FRP) மற்றும் மாநில ஊக்கத்தொகை அடிப்படையில் ஆலைகள் கொள்முதல் செய்கின்றன.",
+        "advisory_en": "Purchased by sugar mills based on statutory FRP plus state incentive.",
     },
 }
 
 
-def _match_crop_key(crop: str) -> str:
+def get_data_gov_api_key() -> str:
+    """Read DATA_GOV_API_KEY dynamically from environment so runtime changes/tests are respected."""
+    return os.getenv("DATA_GOV_API_KEY", "").strip()
+
+
+def normalize_price_units(
+    min_price: float,
+    max_price: float,
+    modal_price: float,
+    raw_unit: str = "Quintal",
+) -> Dict[str, Any]:
+    """
+    Normalize commodity prices across Quintal (100 kg), Kilogram (1 kg), and Ton (1000 kg).
+    Returns normalized min/max/modal dicts for both Quintal and Kilogram.
+    """
+    u = (raw_unit or "Quintal").strip().lower()
+    if "kg" in u or "kilo" in u:
+        factor_to_kg = 1.0
+    elif "ton" in u or "tonne" in u:
+        factor_to_kg = 1.0 / 1000.0
+    else:
+        # Standard AGMARKNET unit is Rs. per Quintal (100 kg)
+        factor_to_kg = 1.0 / 100.0
+
+    kg_min = round(float(min_price) * factor_to_kg, 2)
+    kg_max = round(float(max_price) * factor_to_kg, 2)
+    kg_modal = round(float(modal_price) * factor_to_kg, 2)
+
+    qtl_min = round(kg_min * 100.0, 2)
+    qtl_max = round(kg_max * 100.0, 2)
+    qtl_modal = round(kg_modal * 100.0, 2)
+
+    def _clean(v: float):
+        return int(v) if v == int(v) else v
+
+    return {
+        "raw_unit": raw_unit or "Quintal",
+        "per_quintal": {
+            "min": _clean(qtl_min),
+            "max": _clean(qtl_max),
+            "modal": _clean(qtl_modal),
+        },
+        "per_kg": {
+            "min": _clean(kg_min),
+            "max": _clean(kg_max),
+            "modal": _clean(kg_modal),
+        },
+    }
+
+
+def _match_crop_meta(crop: Optional[str]) -> Optional[Dict[str, Any]]:
+    if not crop:
+        return None
     c = crop.lower().strip()
     if any(k in c for k in ["paddy", "rice", "நெல்", "அரிசி"]):
-        return "paddy"
+        return {"key": "paddy", **COMMODITY_ALIASES["paddy"]}
     if any(k in c for k in ["tomato", "தக்காளி"]):
-        return "tomato"
+        return {"key": "tomato", **COMMODITY_ALIASES["tomato"]}
     if any(k in c for k in ["onion", "shallot", "வெங்காயம்"]):
-        return "onion"
+        return {"key": "onion", **COMMODITY_ALIASES["onion"]}
     if any(k in c for k in ["turmeric", "மஞ்சள்"]):
-        return "turmeric"
+        return {"key": "turmeric", **COMMODITY_ALIASES["turmeric"]}
     if any(k in c for k in ["cotton", "பருத்தி"]):
-        return "cotton"
+        return {"key": "cotton", **COMMODITY_ALIASES["cotton"]}
     if any(k in c for k in ["banana", "plantain", "வாழை"]):
-        return "banana"
+        return {"key": "banana", **COMMODITY_ALIASES["banana"]}
+    if any(k in c for k in ["groundnut", "peanut", "நிலக்கடலை", "வேர்க்கடலை"]):
+        return {"key": "groundnut", **COMMODITY_ALIASES["groundnut"]}
+    if any(k in c for k in ["maize", "corn", "மக்காச்சோளம்"]):
+        return {"key": "maize", **COMMODITY_ALIASES["maize"]}
+    if any(k in c for k in ["brinjal", "eggplant", "கத்திரிக்காய்"]):
+        return {"key": "brinjal", **COMMODITY_ALIASES["brinjal"]}
     if any(k in c for k in ["sugarcane", "கரும்பு"]):
-        return "sugarcane"
-    return "paddy"
+        return {"key": "sugarcane", **COMMODITY_ALIASES["sugarcane"]}
+    # Pass-through unknown commodity query directly to AGMARKNET search
+    return {
+        "key": c,
+        "agmarknet_names": [crop.strip().title()],
+        "name_ta": crop.strip(),
+        "name_en": crop.strip().title(),
+        "preferred_unit": "quintal",
+        "advisory_ta": "சந்தை வரத்து மற்றும் தரத்திற்கேற்ப விலை மாறுபடும்.",
+        "advisory_en": "Prices vary based on mandi arrivals and produce grade.",
+    }
 
 
-def _match_mandi_key(market: Optional[str], crop_data: Dict[str, Any]) -> Dict[str, Any]:
-    markets = crop_data["markets"]
-    if not market:
-        return markets.get("default", list(markets.values())[0])
+def _normalize_record(raw: Dict[str, Any], crop_meta: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Normalize either an API record or downloaded CSV/JSON record into unified market structure."""
+    min_p = float(raw.get("min_price") or raw.get("Min_Price") or 0)
+    max_p = float(raw.get("max_price") or raw.get("Max_Price") or 0)
+    modal_p = float(raw.get("modal_price") or raw.get("Modal_Price") or 0)
+    raw_unit = raw.get("unit") or "Quintal"
+    norm = normalize_price_units(min_p, max_p, modal_p, raw_unit=raw_unit)
 
-    m = market.lower().strip()
-    for k, v in markets.items():
-        if k in m or v["mandi"].lower() in m or v["mandi_ta"] in market:
-            return v
-    return markets.get("default", list(markets.values())[0])
+    commodity = raw.get("commodity") or raw.get("Commodity") or (crop_meta["name_en"] if crop_meta else "Commodity")
+    market = raw.get("market") or raw.get("Market") or "Regulated Market"
+    district = raw.get("district") or raw.get("District") or ""
+    state = raw.get("state") or raw.get("State") or "Tamil Nadu"
+    variety = raw.get("variety") or raw.get("Variety") or "FAQ / Local"
+    grade = raw.get("grade") or raw.get("Grade") or "FAQ"
+    arrival_date = raw.get("arrival_date") or raw.get("Arrival_Date") or ""
+
+    return {
+        "state": state,
+        "district": district,
+        "market": market,
+        "market_ta": raw.get("market_ta") or market,
+        "commodity": commodity,
+        "crop_key": raw.get("crop_key") or (crop_meta["key"] if crop_meta else commodity.lower()),
+        "crop_ta": raw.get("crop_ta") or (crop_meta["name_ta"] if crop_meta else commodity),
+        "variety": variety,
+        "grade": grade,
+        "arrival_date": arrival_date,
+        "raw_unit": raw_unit,
+        "min_price": norm["per_quintal"]["min"],
+        "max_price": norm["per_quintal"]["max"],
+        "modal_price": norm["per_quintal"]["modal"],
+        "per_quintal": norm["per_quintal"],
+        "per_kg": norm["per_kg"],
+        "trend": raw.get("trend", "stable"),
+    }
 
 
-def get_market_prices(crop: str = "paddy", market: Optional[str] = None) -> Dict[str, Any]:
+def load_attributed_snapshot(dataset_path: Optional[Path] = None) -> Dict[str, Any]:
     """
-    Retrieve real mandi market prices (Min, Max, Modal) for crops in Tamil Nadu markets.
+    Load an attributed downloaded AGMARKNET dataset (JSON or CSV) with visible dates.
+    Never invents fictional live prices.
     """
-    crop_key = _match_crop_key(crop)
-    crop_data = MANDI_DATABASE.get(crop_key, MANDI_DATABASE["paddy"])
-    mandi_info = _match_mandi_key(market, crop_data)
+    path = dataset_path or AGMARKNET_DATASET_PATH
+    if not path.exists():
+        logger.warning(f"Attributed AGMARKNET dataset file not found at {path}")
+        return {"metadata": {"dataset_date": "Unavailable", "source_url": DATA_GOV_CATALOG_URL}, "records": []}
 
-    crop_ta = crop_data["name_ta"]
-    crop_en = crop_data["name_en"]
-    mandi_ta = mandi_info["mandi_ta"]
-    mandi_en = mandi_info["mandi"]
-    unit_ta = crop_data["unit_ta"]
-    unit_en = crop_data["unit"]
-    modal = mandi_info["modal"]
-    min_p = mandi_info["min"]
-    max_p = mandi_info["max"]
-    trend = mandi_info["trend"]
+    try:
+        if path.suffix.lower() == ".csv":
+            records = []
+            with open(path, "r", encoding="utf-8-sig") as f:
+                reader = csv.DictReader(f)
+                for row in reader:
+                    records.append(row)
+            first_date = records[0].get("Arrival_Date") or records[0].get("arrival_date") if records else "Downloaded CSV"
+            return {
+                "metadata": {
+                    "dataset_title": f"Downloaded AGMARKNET CSV ({path.name})",
+                    "source_name": "AGMARKNET / data.gov.in Downloaded CSV",
+                    "source_url": DATA_GOV_CATALOG_URL,
+                    "dataset_date": first_date,
+                },
+                "records": records,
+            }
+        else:
+            with open(path, "r", encoding="utf-8") as f:
+                return json.load(f)
+    except Exception as e:
+        logger.error(f"Failed to read attributed dataset at {path}: {e}")
+        return {"metadata": {"dataset_date": "Error", "source_url": DATA_GOV_CATALOG_URL}, "records": []}
 
-    trend_ta = "ஏறுமுகத்தில் உள்ளது" if trend == "up" else "சீரான விலையில் உள்ளது" if trend == "stable" else "சற்று குறைந்துள்ளது"
-    trend_en = "trending upward" if trend == "up" else "stable" if trend == "stable" else "softening"
+
+async def _fetch_live_data_gov(
+    api_key: str,
+    commodity_names: Optional[List[str]] = None,
+    district: Optional[str] = None,
+    market: Optional[str] = None,
+    state: str = "Tamil Nadu",
+) -> Optional[List[Dict[str, Any]]]:
+    """
+    Fetch real current daily mandi prices from data.gov.in AGMARKNET API.
+    Returns None if API call fails or is unreachable.
+    """
+    url = f"https://api.data.gov.in/resource/{DATA_GOV_RESOURCE_ID}"
+    base_params: Dict[str, Any] = {
+        "api-key": api_key,
+        "format": "json",
+        "limit": 50,
+    }
+    if state:
+        base_params["filters[state]"] = state
+    if district:
+        base_params["filters[district]"] = district.strip().title()
+    if market:
+        base_params["filters[market]"] = market.strip().title()
+
+    queries_to_try = []
+    if commodity_names:
+        for cname in commodity_names:
+            p = dict(base_params)
+            p["filters[commodity]"] = cname
+            queries_to_try.append(p)
+    else:
+        queries_to_try.append(base_params)
+
+    try:
+        async with httpx.AsyncClient(timeout=6.0) as client:
+            for params in queries_to_try:
+                resp = await client.get(url, params=params)
+                if resp.status_code == 200:
+                    payload = resp.json()
+                    records = payload.get("records", [])
+                    if records:
+                        return records
+                elif resp.status_code in (401, 403):
+                    logger.warning(f"data.gov.in API authentication rejected (HTTP {resp.status_code})")
+                    return None
+        return []
+    except Exception as e:
+        logger.warning(f"data.gov.in API request failed ({repr(e)})")
+        return None
+
+
+def _filter_snapshot_records(
+    raw_records: List[Dict[str, Any]],
+    crop_meta: Optional[Dict[str, Any]],
+    district: Optional[str],
+    market: Optional[str],
+) -> List[Dict[str, Any]]:
+    """Filter attributed snapshot records by crop, district, or market."""
+    candidates = [_normalize_record(r, crop_meta=crop_meta) for r in raw_records]
+
+    # 1. Filter by crop if requested
+    if crop_meta:
+        ckey = crop_meta["key"]
+        ag_names = [a.lower() for a in crop_meta.get("agmarknet_names", [])]
+        crop_filtered = [
+            rec for rec in candidates
+            if rec["crop_key"] == ckey
+            or rec["commodity"].lower() in ag_names
+            or ckey in rec["commodity"].lower()
+        ]
+        if crop_filtered:
+            candidates = crop_filtered
+        else:
+            return []
+
+    # 2. Rank/prioritize by district & market matches
+    if district or market:
+        d_lower = (district or "").lower().strip()
+        m_lower = (market or "").lower().strip()
+
+        def match_score(rec: Dict[str, Any]) -> int:
+            score = 0
+            rec_m = rec["market"].lower()
+            rec_m_ta = rec["market_ta"]
+            rec_d = rec["district"].lower()
+            if m_lower and (m_lower in rec_m or rec_m in m_lower or m_lower in rec_m_ta):
+                score += 10
+            if d_lower and (d_lower in rec_d or rec_d in d_lower):
+                score += 5
+            return score
+
+        exact = [r for r in candidates if match_score(r) > 0]
+        others = [r for r in candidates if match_score(r) == 0]
+        if exact:
+            exact.sort(key=lambda r: (match_score(r), r["modal_price"]), reverse=True)
+            # Keep matching market(s) first, followed by comparison peers for the same crop
+            return exact + others[:4]
+
+    # Sort highest modal price first for fair comparison
+    candidates.sort(key=lambda r: r["modal_price"], reverse=True)
+    return candidates
+
+
+async def get_market_prices(
+    crop: Optional[str] = None,
+    district: Optional[str] = None,
+    market: Optional[str] = None,
+    state: str = "Tamil Nadu",
+) -> Any:
+    """
+    Retrieve commodity market intelligence via AGMARKNET / data.gov.in API,
+    normalizing Quintal & Kg prices and rendering comparison tables.
+    If API key is unavailable, displays/announces 'Key not set' gracefully and serves
+    attributed downloaded datasets with visible dates. Never fabricates live prices.
+    """
+    if not crop and not district and not market:
+        return ToolExecutionResult(
+            tool_name="get_market_prices",
+            category="market",
+            success=False,
+            status="needs_clarification",
+            error="Missing crop, district, or market",
+            spoken_text_ta="எந்த பயிர், மாவட்டம் அல்லது சந்தையின் விலையை அறிய வேண்டும்? (நெல், தக்காளி, வெங்காயம், மஞ்சள், பருத்தி, வாழை)",
+            spoken_text_en="Which crop, district, or mandi market price would you like to check?",
+            ui_card={
+                "type": "clarification",
+                "title": "விளக்கம் தேவை (Crop or Market Needed)",
+                "badge": "MARKET",
+                "data": {
+                    "missing_parameter": "crop",
+                    "prompt": "எந்த பயிர் அல்லது சந்தையின் விலையை அறிய வேண்டும்?",
+                },
+            },
+        )
+
+    crop_meta = _match_crop_meta(crop)
+    api_key = get_data_gov_api_key()
+    cache_key = f"{crop_meta['key'] if crop_meta else 'all'}_{(district or '').lower()}_{(market or '').lower()}".strip("_")
+
+    records: List[Dict[str, Any]] = []
+    is_live = False
+    is_cached = False
+    is_stale = False
+    api_key_status = "Key not set" if not api_key else "configured"
+    data_mode = "attributed_snapshot"
+    dataset_date = ""
+    source_name = "AGMARKNET / data.gov.in"
+    source_url = DATA_GOV_CATALOG_URL
+
+    # 1. Attempt Live data.gov.in API if API Key is configured
+    if api_key:
+        live_raw = await _fetch_live_data_gov(
+            api_key=api_key,
+            commodity_names=crop_meta.get("agmarknet_names") if crop_meta else None,
+            district=district,
+            market=market,
+            state=state,
+        )
+        if live_raw:
+            records = [_normalize_record(r, crop_meta=crop_meta) for r in live_raw]
+            is_live = True
+            data_mode = "live_api"
+            dataset_date = records[0].get("arrival_date") or "Live Today"
+            db.save_market_cache(
+                query_key=cache_key,
+                commodity=crop_meta["name_en"] if crop_meta else (crop or "All"),
+                district=district,
+                market=market,
+                source_name="data.gov.in AGMARKNET Live API",
+                records=records,
+            )
+        else:
+            # API key set, but live endpoint unavailable/empty -> check SQLite cache before snapshot
+            cached = db.get_market_cache(cache_key)
+            if cached and cached.get("records"):
+                records = cached["records"]
+                is_cached = True
+                is_stale = cached["is_stale"]
+                data_mode = "cached_api"
+                dataset_date = records[0].get("arrival_date") or cached["cached_at"][:10]
+                api_key_status = "API Unavailable (Cached)"
+            else:
+                api_key_status = "API Unavailable"
+
+    # 2. If API key not set or API unreachable without cache -> load attributed downloaded dataset
+    if not records:
+        snapshot = load_attributed_snapshot()
+        meta = snapshot.get("metadata", {})
+        dataset_date = meta.get("dataset_date", "Unknown Date")
+        source_name = meta.get("source_name", "AGMARKNET / data.gov.in Snapshot")
+        source_url = meta.get("source_url", DATA_GOV_CATALOG_URL)
+        raw_rows = snapshot.get("records", [])
+        records = _filter_snapshot_records(raw_rows, crop_meta=crop_meta, district=district, market=market)
+        is_live = False
+        data_mode = "attributed_snapshot"
+
+    # 3. Handle no matching records cleanly (never fabricate!)
+    if not records:
+        crop_label = crop_meta["name_en"] if crop_meta else (crop or "Commodity")
+        loc_label = market or district or state
+        msg_ta = f"{loc_label} பகுதியில் {crop_label} விலை விவரம் கிடைக்கவில்லை. (API status: {api_key_status})"
+        msg_en = f"No AGMARKNET records found for {crop_label} in {loc_label}. (API status: {api_key_status})"
+        return {
+            "card_title": f"சந்தை விலை ({crop_label})",
+            "card_badge": f"{api_key_status.upper()} • NO MATCH",
+            "card_data": {
+                "crop": crop_label,
+                "crop_ta": crop_meta["name_ta"] if crop_meta else crop_label,
+                "mandi": loc_label,
+                "mandi_ta": loc_label,
+                "modal_price": 0,
+                "min_price": 0,
+                "max_price": 0,
+                "unit": "Quintal",
+                "unit_ta": "குவிண்டால்",
+                "api_key_status": api_key_status,
+                "is_live": is_live,
+                "data_mode": data_mode,
+                "dataset_date": dataset_date,
+                "source_name": source_name,
+                "source_url": source_url,
+                "comparison_rows": [],
+                "advisory_ta": msg_ta,
+                "advisory_en": msg_en,
+            },
+            "spoken_text_ta": msg_ta,
+            "spoken_text_en": msg_en,
+        }
+
+    # 4. Build primary summary & comparison rows
+    primary = records[0]
+    comparison_rows = records[:8]
+    best_market_row = max(comparison_rows, key=lambda r: r["modal_price"])
+
+    pref_unit = crop_meta["preferred_unit"] if crop_meta else "quintal"
+    advisory_ta = crop_meta["advisory_ta"] if crop_meta else "மண்டி வரத்து மற்றும் தரத்திற்கேற்ப விலை மாறுபடும்."
+    advisory_en = crop_meta["advisory_en"] if crop_meta else "Mandi rates depend on quality grade and daily arrivals."
+
+    # Truthful Source & Key Status Badge
+    if is_live:
+        card_badge = f"AGMARKNET LIVE ({dataset_date})"
+        status_prefix_ta = f"AGMARKNET நேரலை தரவு ({primary['arrival_date']}): "
+        status_prefix_en = f"Live AGMARKNET data ({primary['arrival_date']}): "
+    elif is_cached:
+        tag = "STALE CACHE" if is_stale else "CACHED API"
+        card_badge = f"{tag} ({dataset_date})"
+        status_prefix_ta = f"சேமிக்கப்பட்ட AGMARKNET தரவு ({dataset_date}): "
+        status_prefix_en = f"Cached AGMARKNET data ({dataset_date}): "
+    else:
+        badge_prefix = "KEY NOT SET" if not api_key else "API UNAVAILABLE"
+        card_badge = f"{badge_prefix} • SNAPSHOT ({dataset_date})"
+        if not api_key:
+            status_prefix_ta = f"நேரலை API விசை அமைக்கப்படவில்லை (Key not set). {dataset_date} தேதியிட்ட AGMARKNET பதிவிறக்க தரவின்படி, "
+            status_prefix_en = f"Live data.gov.in API key not set. Based on attributed AGMARKNET snapshot dated {dataset_date}, "
+        else:
+            status_prefix_ta = f"நேரலை API இணைப்பு கிடைக்கவில்லை. {dataset_date} தேதியிட்ட AGMARKNET பதிவிறக்க தரவின்படி, "
+            status_prefix_en = f"Live API unavailable. Based on attributed AGMARKNET snapshot dated {dataset_date}, "
+
+    # Normalized spoken prices (Quintal + Kg)
+    qtl_modal = primary["per_quintal"]["modal"]
+    kg_modal = primary["per_kg"]["modal"]
+    qtl_min = primary["per_quintal"]["min"]
+    qtl_max = primary["per_quintal"]["max"]
+    kg_min = primary["per_kg"]["min"]
+    kg_max = primary["per_kg"]["max"]
+
+    if pref_unit == "kg":
+        price_phrase_ta = f"கிலோவுக்கு ₹{kg_modal} (குவிண்டாலுக்கு ₹{qtl_modal:,}; வரம்பு ₹{kg_min} முதல் ₹{kg_max} வரை)"
+        price_phrase_en = f"₹{kg_modal} per kg (₹{qtl_modal:,} per quintal; range ₹{kg_min}–₹{kg_max}/kg)"
+    else:
+        price_phrase_ta = f"குவிண்டாலுக்கு ₹{qtl_modal:,} (கிலோவுக்கு ₹{kg_modal}; வரம்பு ₹{qtl_min:,} முதல் ₹{qtl_max:,} வரை)"
+        price_phrase_en = f"₹{qtl_modal:,} per quintal (₹{kg_modal} per kg; range ₹{qtl_min:,}–₹{qtl_max:,}/qtl)"
+
+    comp_phrase_ta = ""
+    comp_phrase_en = ""
+    if len(comparison_rows) > 1 and best_market_row["market"] != primary["market"]:
+        comp_phrase_ta = f" ஒப்பீட்டளவில் {best_market_row['market_ta']} சந்தையில் அதிகபட்சமாக குவிண்டாலுக்கு ₹{best_market_row['per_quintal']['modal']:,} (கிலோ ₹{best_market_row['per_kg']['modal']}) கிடைக்கிறது."
+        comp_phrase_en = f" Across compared markets, {best_market_row['market']} offers the highest modal rate at ₹{best_market_row['per_quintal']['modal']:,}/qtl (₹{best_market_row['per_kg']['modal']}/kg)."
 
     spoken_ta = (
-        f"{mandi_ta}வில் {crop_ta} விலை ஒரு {unit_ta}க்கு சராசரியாக ₹{modal:,}. "
-        f"குறைந்தபட்சம் ₹{min_p:,}, அதிகபட்சம் ₹{max_p:,}. சந்தை {trend_ta}. {crop_data['advisory_ta']}"
+        f"{status_prefix_ta}"
+        f"{primary['market_ta']} ({primary['district']}) சந்தையில் {primary['crop_ta']} ({primary['variety']}) விலை "
+        f"{price_phrase_ta}.{comp_phrase_ta} {advisory_ta}"
     )
     spoken_en = (
-        f"At {mandi_en}, {crop_en} is trading at an average of ₹{modal:,} per {unit_en} "
-        f"(range: ₹{min_p:,} - ₹{max_p:,}). Market is {trend_en}. {crop_data['advisory_en']}"
+        f"{status_prefix_en}"
+        f"at {primary['market']} ({primary['district']}), {primary['commodity']} ({primary['variety']}) modal price is "
+        f"{price_phrase_en}.{comp_phrase_en} {advisory_en}"
     )
 
     return {
-        "card_title": f"சந்தை விலை நிலவரம் ({crop_en} Market Price)",
-        "card_badge": "AGMARKNET / MANDI",
+        "card_title": f"சந்தை விலை ஒப்பீடு ({primary['commodity']} — AGMARKNET)",
+        "card_badge": card_badge,
         "card_data": {
-            "crop": crop_en,
-            "crop_ta": crop_ta,
-            "mandi": mandi_en,
-            "mandi_ta": mandi_ta,
-            "modal_price": modal,
-            "min_price": min_p,
-            "max_price": max_p,
-            "unit": unit_en,
-            "unit_ta": unit_ta,
-            "trend": trend,
-            "advisory_ta": crop_data["advisory_ta"],
-            "advisory_en": crop_data["advisory_en"],
+            "crop": primary["commodity"],
+            "crop_ta": primary["crop_ta"],
+            "mandi": primary["market"],
+            "mandi_ta": primary["market_ta"],
+            "district": primary["district"],
+            "state": primary["state"],
+            "variety": primary["variety"],
+            "grade": primary["grade"],
+            "arrival_date": primary["arrival_date"],
+            "dataset_date": dataset_date,
+            "modal_price": primary["modal_price"],
+            "min_price": primary["min_price"],
+            "max_price": primary["max_price"],
+            "unit": "Quintal",
+            "unit_ta": "குவிண்டால்",
+            "preferred_unit": pref_unit,
+            "per_quintal": primary["per_quintal"],
+            "per_kg": primary["per_kg"],
+            "trend": primary["trend"],
+            "is_live": is_live,
+            "is_cached": is_cached,
+            "is_stale": is_stale,
+            "api_key_status": api_key_status,
+            "data_mode": data_mode,
+            "source_name": source_name,
+            "source_url": source_url,
+            "best_market": best_market_row["market"],
+            "comparison_rows": comparison_rows,
+            "advisory_ta": advisory_ta,
+            "advisory_en": advisory_en,
         },
         "spoken_text_ta": spoken_ta,
         "spoken_text_en": spoken_en,
     }
 
 
-# Register market tool
+# Register upgraded AGMARKNET market intelligence tool
 registry.register(
     name="get_market_prices",
     category="market",
-    description="Get real-time Mandi and agricultural market prices (min, max, modal/average price) for crops in Tamil Nadu markets like Oddanchatram, Koyambedu, Thanjavur, Erode, Madurai.",
+    description="Get AGMARKNET / data.gov.in commodity market prices with variety, arrival date, normalized quintal and kilogram rates, and cross-market comparison tables for Tamil Nadu crops, districts, and mandis.",
     parameters=[
         ParameterSchema(
             name="crop",
             type="string",
-            description="Crop name to check market price for (paddy, tomato, onion, turmeric, cotton, banana, sugarcane)",
-            required=True,
-            clarification_prompt_ta="எந்த பயிரின் சந்தை விலையை அறிய வேண்டும்? (நெல், தக்காளி, வெங்காயம், மஞ்சள், பருத்தி, வாழை)",
-            clarification_prompt_en="Which crop would you like to check market prices for? (paddy, tomato, onion, turmeric, cotton, banana)",
+            description="Crop/commodity name (paddy, tomato, onion, turmeric, cotton, banana, groundnut, maize, brinjal)",
+            required=False,
+            default=None,
+        ),
+        ParameterSchema(
+            name="district",
+            type="string",
+            description="District name (e.g. Thanjavur, Dindigul, Madurai, Erode, Salem, Chennai, Tiruppur)",
+            required=False,
+            default=None,
         ),
         ParameterSchema(
             name="market",
             type="string",
-            description="Specific mandi or district market (e.g. Oddanchatram, Koyambedu, Thanjavur, Madurai, Erode, Dindigul)",
+            description="Specific mandi or market name (e.g. Oddanchatram, Koyambedu, Erode, Paravai, Rajapalayam)",
             required=False,
             default=None,
+        ),
+        ParameterSchema(
+            name="state",
+            type="string",
+            description="State filter for AGMARKNET query",
+            required=False,
+            default="Tamil Nadu",
         ),
     ],
     handler=get_market_prices,

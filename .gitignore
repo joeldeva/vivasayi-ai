@@ -25,7 +25,8 @@ ENV/
 dist/
 build/
 *.egg-info/
-data/
+/data/
+/backend/data/
 *.db
 
 # Research / reference clones

@@ -40,6 +40,7 @@ docker compose up --build
   - `continue` / `தொடர்` — Confirms and resumes active listening.
   - `change language` / `மொழி மாற்று` — Toggles active language dynamically.
 - **Docker Compose & Persistent Volumes:** Multi-container deployment (`compose.yaml`) with Nginx reverse proxy, FastAPI backend, persistent SQLite database volume (`vivasayi_data`), and persistent model cache (`whisper_cache`).
+- **AGMARKNET / data.gov.in Market Intelligence:** Queries live daily mandi prices via `data.gov.in` (`9ef84268-d588-465a-a308-a864a43d0070`) when `DATA_GOV_API_KEY` is provided. If the key is omitted, gracefully displays/announces `"Key not set"` and uses an attributed downloaded AGMARKNET dataset (`backend/app/data/agmarknet_tn_snapshot.json`) with visible dates, normalized Quintal & Kg prices, and cross-market comparison tables.
 - **Zero-Input Agricultural UI:** Mobile-first green and cream palette (`#166534`, `#fdf9e8`), large glowing voice orb with animated audio wave rings, live transcript displays, and status indicators. **No text inputs.**
 
 ---

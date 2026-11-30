@@ -72,6 +72,17 @@ def init_db():
                     data_json TEXT NOT NULL
                 )
             """)
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS market_cache (
+                    query_key TEXT PRIMARY KEY,
+                    commodity TEXT NOT NULL,
+                    district TEXT,
+                    market TEXT,
+                    source_name TEXT NOT NULL,
+                    cached_at TEXT NOT NULL,
+                    records_json TEXT NOT NULL
+                )
+            """)
             conn.commit()
         logger.info(f"Database initialized successfully at {DB_PATH}")
     except Exception as e:
@@ -301,16 +312,7 @@ def get_weather_cache(
                 return None
 
             cached_at_str = row["cached_at"]
-            try:
-                cached_time = datetime.fromisoformat(cached_at_str)
-                if cached_time.tzinfo is None:
-                    cached_time = cached_time.replace(tzinfo=timezone.utc)
-                now_utc = datetime.now(timezone.utc)
-                age_seconds = (now_utc - cached_time).total_seconds()
-            except Exception:
-                age_seconds = 999999
-
-            is_stale = age_seconds > max_age_seconds
+            age_seconds, is_stale = _compute_cache_age(cached_at_str, max_age_seconds)
             data = json.loads(row["data_json"])
 
             return {
@@ -329,5 +331,95 @@ def get_weather_cache(
             }
     except Exception as e:
         logger.warning(f"Could not read weather cache for {location_key}: {e}")
+        return None
+
+
+def _compute_cache_age(cached_at_str: str, max_age_seconds: int) -> tuple:
+    """Compute age in seconds and staleness flag from ISO timestamp."""
+    try:
+        cached_time = datetime.fromisoformat(cached_at_str)
+        if cached_time.tzinfo is None:
+            cached_time = cached_time.replace(tzinfo=timezone.utc)
+        age_seconds = (datetime.now(timezone.utc) - cached_time).total_seconds()
+    except Exception:
+        age_seconds = 999999
+    return age_seconds, age_seconds > max_age_seconds
+
+
+def save_market_cache(
+    query_key: str,
+    commodity: str,
+    district: Optional[str],
+    market: Optional[str],
+    source_name: str,
+    records: list,
+    cached_at: Optional[str] = None,
+) -> None:
+    """Store timestamped AGMARKNET / data.gov.in market records in SQLite cache."""
+    try:
+        now_iso = cached_at or datetime.now(timezone.utc).isoformat()
+        records_str = json.dumps(records, ensure_ascii=False)
+        with sqlite3.connect(DB_PATH) as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                INSERT OR REPLACE INTO market_cache
+                (query_key, commodity, district, market, source_name, cached_at, records_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    query_key.lower().strip(),
+                    commodity,
+                    district or "",
+                    market or "",
+                    source_name,
+                    now_iso,
+                    records_str,
+                ),
+            )
+            conn.commit()
+    except Exception as e:
+        logger.warning(f"Could not save market cache for {query_key}: {e}")
+
+
+def get_market_cache(
+    query_key: str,
+    max_age_seconds: int = 21600,  # 6 hours TTL for daily mandi prices
+) -> Optional[Dict[str, Any]]:
+    """Retrieve cached AGMARKNET market records from SQLite with staleness metadata."""
+    try:
+        with sqlite3.connect(DB_PATH) as conn:
+            conn.row_factory = sqlite3.Row
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT query_key, commodity, district, market, source_name, cached_at, records_json
+                FROM market_cache
+                WHERE query_key = ?
+                """,
+                (query_key.lower().strip(),),
+            )
+            row = cursor.fetchone()
+            if not row:
+                return None
+
+            cached_at_str = row["cached_at"]
+            age_seconds, is_stale = _compute_cache_age(cached_at_str, max_age_seconds)
+            records = json.loads(row["records_json"])
+
+            return {
+                "query_key": row["query_key"],
+                "commodity": row["commodity"],
+                "district": row["district"],
+                "market": row["market"],
+                "source_name": row["source_name"],
+                "cached_at": cached_at_str,
+                "age_seconds": int(age_seconds),
+                "age_minutes": int(age_seconds // 60),
+                "is_stale": is_stale,
+                "records": records,
+            }
+    except Exception as e:
+        logger.warning(f"Could not read market cache for {query_key}: {e}")
         return None
 

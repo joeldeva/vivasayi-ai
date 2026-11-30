@@ -32,7 +32,7 @@ This document tracks implementation status, verification results, and acceptance
 | **Database Operations Tool** | ✅ Completed | SQLite financial transactions (`financial_transactions` table) and farm activities (`farm_activities` table) persisted in `vivasayi_data` volume |
 | **Agronomic Calculations Tool** | ✅ Completed | TNAU fertilizer calculator (Urea, DAP, MOP dosage per acre), yield estimator, and irrigation water/pump requirement |
 | **Live Weather Tool (Open-Meteo)** | ✅ Completed | Real Open-Meteo geocoding & meteorological forecast API integration (no API key required): village/taluk/district gazetteer, ambiguous location voice disambiguation (e.g. Attur), 7-day forecast, SQLite caching with stale-data distinction, and spraying/irrigation/harvesting farming implications |
-| **Mandi Market Data Tool** | ✅ Completed | Real Agmarknet/regulated mandi market rates (Min, Max, Modal prices) for Paddy, Tomato, Onion, Turmeric, Cotton, Banana in TN mandis |
+| **Mandi Market Data Tool** | ✅ Completed | AGMARKNET / `data.gov.in` (`9ef84268-d588-465a-a308-a864a43d0070`) integration supporting crop, district, and mandi queries, variety/grade/arrival date metadata, Quintal $\leftrightarrow$ Kg normalization, cross-market comparison tables, SQLite `market_cache`, and graceful `"Key not set"` fallback to an attributed dated dataset (`backend/app/data/agmarknet_tn_snapshot.json`) |
 | **Crop Agronomy Retrieval Tool** | ✅ Completed | Agronomic guide for pest/disease remedies (organic and chemical), sowing seasons (pattam), and irrigation management |
 | **Source-Grounded Local RAG (SQLite FTS5)** | ✅ Completed | Built local RAG engine in `backend/app/rag/` indexed with SQLite FTS5; reuses TNAU Agritech Portal & Tamil Agri Advisory Dataset with full attribution |
 | **Multi-Turn Voice Slot-Filling** | ✅ Completed | Asks for crop, location, and growth stage by voice before generating advice; preserves slot context across conversation turns |
@@ -62,7 +62,10 @@ This document tracks implementation status, verification results, and acceptance
 - [x] Backend health endpoint verified (`GET http://localhost:8000/health` $\rightarrow$ `{"status":"ok","registered_tools_count":11}`)
 - [x] Nginx reverse proxy to API verified (`GET http://localhost:5173/api/health` $\rightarrow$ 200 OK)
 - [x] Registered tools endpoint verified (`GET http://localhost:8000/tools` $\rightarrow$ 11 tools returned)
-- [x] Unit test suite passed (`tests/test_rag_crop_advisory.py`, `tests/test_tools_and_architecture.py`, `tests/test_weather_tools.py`: 17 tests passed with 0 errors)
+- [x] Unit test suite passed (`tests/test_rag_crop_advisory.py`, `tests/test_tools_and_architecture.py`, `tests/test_weather_tools.py`, `tests/test_market_intelligence.py`: 22 tests passed in 6.09s with 0 errors)
+- [x] AGMARKNET unit normalization (Quintal/Kg/Ton), `data.gov.in` API integration, attributed CSV/JSON snapshot fallback with visible dates, and `"Key not set"` announcement verified
+- [x] FastAPI `TestClient` + WebSocket integration verified (`GET /health` $\rightarrow$ `data_gov_key_status: "Key not set"`, `WS /ws/speech` returning `comparison_rows`, `per_quintal`, `per_kg`, `variety`, `arrival_date`)
+- [x] Frontend production Vite build verified (`npm run build` succeeded in 8.31s with 0 errors)
 - [x] Geocoding & ambiguous location voice disambiguation verified (`ஆத்தூர்` $\rightarrow$ `சேலம்` / `Salem`)
 - [x] SQLite `weather_cache` timestamped persistence and stale-data distinction (`CACHED (STALE Xm AGO)`) verified
 - [x] Farming implications logic (spraying rain/wind risk, irrigation heat stress/drainage, harvest dry window) verified
@@ -93,4 +96,6 @@ This document tracks implementation status, verification results, and acceptance
 - **Timestamped SQLite Weather Caching:** Added `weather_cache` table and TTL-aware helpers (`save_weather_cache`, `get_weather_cache`) in `backend/app/db.py`, clearly distinguishing live forecasts from stale cached data in both UI badges and spoken TTS alerts.
 - **Weather Tool & Farming Implications:** Upgraded `backend/app/tools/weather.py` to fetch 7-day forecasts, rainfall probability, precipitation sum, temperature, humidity, and wind speed, generating actionable Tamil/English advisories for pesticide spraying, irrigation, and harvesting.
 - **Enhanced Weather & Disambiguation UI:** Upgraded `frontend/src/components/AgriculturalCard.jsx` with live/stale freshness banners, weather icons, spraying/irrigation/harvesting callout boxes, a 7-day forecast strip, and location disambiguation candidate chips.
-- **Docker Build Optimization:** Added `.dockerignore` files in `backend/` and `frontend/` and verified clean zero-config `docker compose up --build -d` and live WebSocket execution.
+- **AGMARKNET / data.gov.in Market Intelligence:** Upgraded `backend/app/tools/market_data.py` to query the official `data.gov.in` AGMARKNET resource (`9ef84268-d588-465a-a308-a864a43d0070`) when `DATA_GOV_API_KEY` is configured, added `market_cache` persistence in `backend/app/db.py`, normalized prices across Quintal and Kg (`normalize_price_units`), and added attributed downloaded dataset support (`backend/app/data/agmarknet_tn_snapshot.json` and `.csv` loader) with visible dates and graceful `"Key not set"` reporting.
+- **Market Comparison Table UI:** Upgraded `frontend/src/components/AgriculturalCard.jsx` to render live vs `"Key not set"` dataset banners, normalized `₹/Qtl` & `₹/Kg` dual readouts, variety/date metadata, and cross-market comparison tables automatically.
+- **Docker Build Optimization:** Added `.dockerignore` files in `backend/` and `frontend/`.
