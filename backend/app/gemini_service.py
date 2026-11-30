@@ -52,7 +52,7 @@ def get_gemini_model() -> str:
 
 
 def get_gemini_stt_model() -> str:
-    return os.getenv("GEMINI_STT_MODEL", "gemini-3.1-flash-lite-preview").strip() or "gemini-3.1-flash-lite-preview"
+    return os.getenv("GEMINI_STT_MODEL", "gemini-3-flash-preview").strip() or "gemini-3-flash-preview"
 
 
 def is_gemini_configured() -> bool:
@@ -345,7 +345,7 @@ async def transcribe_pcm_with_gemini(
     if client is None:
         return None
 
-    timeout = timeout_seconds or float(os.getenv("GEMINI_STT_TIMEOUT", "10.0"))
+    timeout = timeout_seconds or float(os.getenv("GEMINI_STT_TIMEOUT", "20.0"))
     model = get_gemini_stt_model()
     wav_bytes = pcm16_to_wav_bytes(pcm_bytes, sample_rate=16000)
 

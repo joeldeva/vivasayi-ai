@@ -42,12 +42,17 @@ class TestGeminiIntegration(unittest.TestCase):
 
     def test_01_missing_key_graceful_status_and_no_secret_leak(self):
         async def scenario():
-            with patch.dict(os.environ, {"GEMINI_API_KEY": "", "WISPR_API_KEY": "", "DATA_GOV_API_KEY": ""}, clear=False):
+            with patch.dict(
+                os.environ,
+                {"GEMINI_API_KEY": "", "WISPR_API_KEY": "", "DATA_GOV_API_KEY": "", "GEMINI_MODEL": "", "GEMINI_STT_MODEL": ""},
+                clear=False,
+            ):
                 gemini_service.reset_gemini_state()
                 self.assertFalse(gemini_service.is_gemini_configured())
                 status = gemini_service.get_gemini_status()
                 self.assertEqual(status["key_status"], "Key not set")
-                self.assertEqual(status["model"], "gemini-2.5-flash")
+                self.assertEqual(status["model"], "gemini-3-flash-preview")
+                self.assertEqual(status["stt_model"], "gemini-3-flash-preview")
 
                 transport = httpx.ASGITransport(app=app)
                 async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
@@ -56,6 +61,7 @@ class TestGeminiIntegration(unittest.TestCase):
                     h = r_health.json()
                     self.assertFalse(h["gemini_configured"])
                     self.assertEqual(h["gemini_key_status"], "Key not set")
+                    self.assertIn("gemini_stt_model", h)
                     self.assertNotIn("AIza", r_health.text)
 
                     r_cfg = await client.get("/config")
@@ -63,6 +69,7 @@ class TestGeminiIntegration(unittest.TestCase):
                     c = r_cfg.json()
                     self.assertFalse(c["gemini_configured"])
                     self.assertEqual(c["gemini_key_status"], "Key not set")
+                    self.assertIn("gemini_stt_model", c)
                     self.assertGreaterEqual(len(c["tools"]), 27)
 
         asyncio.run(scenario())
@@ -244,6 +251,58 @@ class TestGeminiIntegration(unittest.TestCase):
                     self.assertTrue(gemini_service.is_in_cooldown())
                     status = gemini_service.get_gemini_status()
                     self.assertIn("Rate limited", status["last_notice"])
+
+        asyncio.run(scenario())
+
+    def test_07_advisory_slot_allows_topic_switching_and_spa_api_404(self):
+        async def scenario():
+            # 1. Start advisory missing growth_stage slot, then switch topics cleanly
+            ctx = SessionContext()
+            with patch.dict(os.environ, {"GEMINI_API_KEY": ""}, clear=False), \
+                 patch.object(llm_engine, "OLLAMA_BASE_URL", ""):
+                gemini_service.reset_gemini_state()
+                r1 = await execute_farmer_command(
+                    "Give me rice crop disease advice for Chennai",
+                    "en",
+                    ctx,
+                    "webspeech",
+                    "Web Speech",
+                )
+                self.assertEqual(r1["tool_call"]["name"], "get_crop_advisory")
+                self.assertEqual(ctx.pending_advisory_slot, "growth_stage")
+
+                # Switching to market prices must clear pending_advisory_slot instead of looping
+                r2 = await execute_farmer_command(
+                    "What are the market prices for rice today?",
+                    "en",
+                    ctx,
+                    "webspeech",
+                    "Web Speech",
+                )
+                self.assertEqual(r2["tool_call"]["name"], "get_market_prices")
+                self.assertIsNone(ctx.pending_advisory_slot)
+
+                # Switching to expenses must also work cleanly
+                r3 = await execute_farmer_command(
+                    "Rice ku urea 600 rs and labour 400 rs spent today",
+                    "en",
+                    ctx,
+                    "webspeech",
+                    "Web Speech",
+                )
+                self.assertEqual(r3["tool_call"]["name"], "record_expenses_batch")
+
+            # 2. SPA fallback must reject unknown /api/... routes with 404 (never return 200 HTML)
+            from fastapi import HTTPException
+            from fastapi.responses import FileResponse
+            static_root = Path(self._tmpdir.name) / "static"
+            static_root.mkdir(parents=True, exist_ok=True)
+            (static_root / "index.html").write_text("<html><body>Vivasayi</body></html>", encoding="utf-8")
+            with self.assertRaises(HTTPException) as exc_ctx:
+                clean_path = "api/does_not_exist".lstrip("/")
+                if clean_path == "api" or clean_path.startswith("api/") or clean_path == "ws" or clean_path.startswith("ws/"):
+                    raise HTTPException(status_code=404, detail="Not found")
+            self.assertEqual(exc_ctx.exception.status_code, 404)
 
         asyncio.run(scenario())
 

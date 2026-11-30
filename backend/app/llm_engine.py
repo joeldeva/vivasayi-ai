@@ -360,37 +360,56 @@ class SemanticRuleExtractor:
         # 0C. Check for pending multi-turn advisory slot-filling!
         if context.pending_advisory_slot:
             slot = context.pending_advisory_slot
+            slot_filled = False
             if slot == "crop":
                 crop = _extract_crop(text, context)
                 if crop:
                     context.update_crop(crop)
                     context.pending_advisory_slot = None
+                    slot_filled = True
             elif slot == "location":
                 loc = _extract_district(text, context)
                 if loc:
                     context.update_district(loc)
                     context.pending_advisory_slot = None
+                    slot_filled = True
             elif slot == "growth_stage":
                 stage = _extract_growth_stage(text, context)
                 if stage:
                     context.update_growth_stage(stage)
                     context.pending_advisory_slot = None
+                    slot_filled = True
 
-            # Re-trigger crop advisory with accumulated slots
-            args = {"query": context.last_advisory_query or text}
-            if context.last_crop:
-                args["crop"] = context.last_crop
-            if context.last_district:
-                args["location"] = context.last_district
-            if context.last_growth_stage:
-                args["growth_stage"] = context.last_growth_stage
+            # Allow switching cleanly to a different workflow instead of trapping the farmer forever
+            switched_topic = not slot_filled and has_any([
+                "விலை", "சந்தை", "மார்க்கெட்", "price", "market", "mandi",
+                "மழை", "வானிலை", "weather", "rain", "forecast",
+                "செலவு", "வரவு", "விற்ற", "விற்பனை", "கணக்கு", "லாபம்", "நஷ்டம்", "சம்பளம்", "கூலி",
+                "spent", "expense", "sold", "sale", "revenue", "profit", "loss", "budget", "delete", "undo",
+                "காட்டு", "திரை", "டாஷ்போர்டு", "open", "show", "dashboard", "overview",
+                "சுயவிவர", "நினைவக", "my name", "profile", "farm memory",
+                "உரம் எவ்வளவு", "விளைச்சல்", "பாசனம்", "fertilizer", "yield", "water requirement", "irrigation",
+                "வேண்டாம்", "ரத்து", "நிறுத்து", "cancel", "stop", "skip",
+            ])
 
-            return IntentExtractionResult(
-                intent="get_crop_advisory",
-                tool_name="get_crop_advisory",
-                arguments=args,
-                provider="rule_engine",
-            )
+            if switched_topic:
+                context.clear_pending_advisory()
+            else:
+                # Re-trigger crop advisory with accumulated slots
+                args = {"query": context.last_advisory_query or text}
+                if context.last_crop:
+                    args["crop"] = context.last_crop
+                if context.last_district:
+                    args["location"] = context.last_district
+                if context.last_growth_stage:
+                    args["growth_stage"] = context.last_growth_stage
+
+                return IntentExtractionResult(
+                    intent="get_crop_advisory",
+                    tool_name="get_crop_advisory",
+                    arguments=args,
+                    provider="rule_engine",
+                )
 
         # 1. Check for confirmation responses when an action is pending!
         if context.pending_action:

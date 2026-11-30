@@ -84,7 +84,7 @@ export function useVoiceLoop() {
   const [dataGovKeyStatus, setDataGovKeyStatus] = useState('Key not set');
   const [geminiConfigured, setGeminiConfigured] = useState(false);
   const [geminiKeyStatus, setGeminiKeyStatus] = useState('Key not set');
-  const [geminiModel, setGeminiModel] = useState('gemini-2.5-flash');
+  const [geminiModel, setGeminiModel] = useState('gemini-3-flash-preview');
 
   const wsRef = useRef(null);
   const stateRef = useRef(state);

@@ -12,6 +12,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT_DIR / "backend"))
 
 from app import db  # noqa: E402
+from app import gemini_service  # noqa: E402
 from app import whisper_engine  # noqa: E402
 from app.llm_engine import SessionContext, SemanticRuleExtractor  # noqa: E402
 from app.main import execute_farmer_command, resolve_stt_provider  # noqa: E402
@@ -135,8 +136,9 @@ class TestEndToEndSystem(unittest.TestCase):
             ctx = SessionContext()
             stt = ("faster-whisper", "Faster-Whisper (Test)")
 
-            # Missing WISPR_API_KEY and DATA_GOV_API_KEY
-            with patch.dict(os.environ, {"WISPR_API_KEY": "", "DATA_GOV_API_KEY": ""}):
+            # Missing WISPR_API_KEY, DATA_GOV_API_KEY, and GEMINI_API_KEY (true zero-config state)
+            with patch.dict(os.environ, {"WISPR_API_KEY": "", "DATA_GOV_API_KEY": "", "GEMINI_API_KEY": ""}):
+                gemini_service.reset_gemini_state()
                 active_id, _, details = resolve_stt_provider()
                 self.assertIn(active_id, ("faster-whisper", "webspeech"))
                 self.assertNotEqual(details.get("key_status"), "configured")

@@ -21,8 +21,10 @@ def init_db():
     """Initialize the SQLite database schema and ensure data directory exists."""
     try:
         DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-        with sqlite3.connect(DB_PATH) as conn:
+        with sqlite3.connect(DB_PATH, timeout=15.0) as conn:
             cursor = conn.cursor()
+            cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA synchronous=NORMAL")
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS interactions (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -192,8 +194,10 @@ def init_db():
 def log_interaction(speaker: str, text: str, language: str = "en", is_demo: bool = False):
     """Persist a spoken interaction to the database volume."""
     try:
-        with sqlite3.connect(DB_PATH) as conn:
+        with sqlite3.connect(DB_PATH, timeout=15.0) as conn:
             cursor = conn.cursor()
+            cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA synchronous=NORMAL")
             cursor.execute(
                 """
                 INSERT INTO interactions (timestamp, speaker, text, language, is_demo)
@@ -1154,8 +1158,10 @@ def log_farm_activity(activity: str, crop: str = None, details: str = None) -> d
     """Log an agronomic farm activity (spraying, sowing, harvest, weeding)."""
     try:
         now = datetime.utcnow().isoformat()
-        with sqlite3.connect(DB_PATH) as conn:
+        with sqlite3.connect(DB_PATH, timeout=15.0) as conn:
             cursor = conn.cursor()
+            cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA synchronous=NORMAL")
             cursor.execute(
                 """
                 INSERT INTO farm_activities (timestamp, activity, crop, details)
@@ -1499,8 +1505,10 @@ def save_weather_cache(
     try:
         now_iso = cached_at or datetime.now(timezone.utc).isoformat()
         data_str = json.dumps(data, ensure_ascii=False)
-        with sqlite3.connect(DB_PATH) as conn:
+        with sqlite3.connect(DB_PATH, timeout=15.0) as conn:
             cursor = conn.cursor()
+            cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA synchronous=NORMAL")
             cursor.execute(
                 """
                 INSERT OR REPLACE INTO weather_cache
@@ -1597,8 +1605,10 @@ def save_market_cache(
     try:
         now_iso = cached_at or datetime.now(timezone.utc).isoformat()
         records_str = json.dumps(records, ensure_ascii=False)
-        with sqlite3.connect(DB_PATH) as conn:
+        with sqlite3.connect(DB_PATH, timeout=15.0) as conn:
             cursor = conn.cursor()
+            cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA synchronous=NORMAL")
             cursor.execute(
                 """
                 INSERT OR REPLACE INTO market_cache

@@ -18,7 +18,8 @@ services:
       - HOST=0.0.0.0
       - PORT=8000
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
-      - GEMINI_MODEL=${GEMINI_MODEL:-gemini-2.5-flash}
+      - GEMINI_MODEL=${GEMINI_MODEL:-gemini-3-flash-preview}
+      - GEMINI_STT_MODEL=${GEMINI_STT_MODEL:-gemini-3-flash-preview}
       - GEMINI_TIMEOUT=${GEMINI_TIMEOUT:-8.0}
       - WISPR_API_KEY=${WISPR_API_KEY:-}
       - DATA_GOV_API_KEY=${DATA_GOV_API_KEY:-}
@@ -26,7 +27,7 @@ services:
       - STT_PROVIDER=${STT_PROVIDER:-gemini}
       - OLLAMA_BASE_URL=
       - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000}
-      - CORS_ORIGIN_REGEX=${CORS_ORIGIN_REGEX:-^https://[a-z0-9-]+\.trycloudflare\.com$}
+      - CORS_ORIGIN_REGEX=${CORS_ORIGIN_REGEX:-^https://[a-z0-9-]+\.(trycloudflare\.com|up\.railway\.app)$}
       - UVICORN_RELOAD=false
       - DATABASE_PATH=/app/data/vivasayi.db
     healthcheck:

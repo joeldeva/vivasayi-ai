@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Tuple, Dict, Any, Optional
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -65,7 +65,7 @@ def resolve_stt_provider() -> Tuple[str, str, Dict[str, Any]]:
     if requested == "gemini":
         gem_status = gemini_service.get_gemini_status()
         if gem_status["configured"] and not gem_status["cooldown_active"]:
-            return "gemini", f"Gemini Flash Audio ({gem_status['model']})", gem_status
+            return "gemini", f"Gemini Flash Audio ({gem_status.get('stt_model', gem_status['model'])})", gem_status
         if whisper_engine.is_available():
             info = whisper_engine.get_info()
             return "faster-whisper", "Faster-Whisper (Local CPU Fallback)", {**info, "gemini_notice": gem_status["key_status"]}
@@ -81,7 +81,7 @@ def resolve_stt_provider() -> Tuple[str, str, Dict[str, Any]]:
 
     gem_status = gemini_service.get_gemini_status()
     if gem_status["configured"] and not gem_status["cooldown_active"]:
-        return "gemini", f"Gemini Flash Audio ({gem_status['model']})", gem_status
+        return "gemini", f"Gemini Flash Audio ({gem_status.get('stt_model', gem_status['model'])})", gem_status
 
     reason = "Wispr API key not set" if not wispr_key else "Local engine unavailable"
     return "webspeech", f"Web Speech API Fallback ({reason})", {"key_status": "Key not set" if not wispr_key else "configured"}
@@ -349,6 +349,7 @@ async def health():
         "gemini_configured": gem_status["configured"],
         "gemini_key_status": gem_status["key_status"],
         "gemini_model": gem_status["model"],
+        "gemini_stt_model": gem_status.get("stt_model", gem_status["model"]),
         "gemini_status": gem_status,
         "data_gov_configured": bool(data_gov_key),
         "data_gov_key_status": "configured" if data_gov_key else "Key not set",
@@ -382,6 +383,7 @@ async def get_config():
         "gemini_configured": gem_status["configured"],
         "gemini_key_status": gem_status["key_status"],
         "gemini_model": gem_status["model"],
+        "gemini_stt_model": gem_status.get("stt_model", gem_status["model"]),
         "data_gov_configured": bool(data_gov_key),
         "data_gov_key_status": "configured" if data_gov_key else "Key not set",
         "supported_languages": ["en", "ta", "auto"],
@@ -487,7 +489,7 @@ async def _handle_pcm_stt_session(
         # 2. Send ready confirmation with accurate provider metadata
         gem_status = gemini_service.get_gemini_status()
         if stt_mode == "gemini":
-            display_label = resolved_label or f"Gemini Flash Audio ({gem_status['model']})"
+            display_label = resolved_label or f"Gemini Flash Audio ({gem_status.get('stt_model', gem_status['model'])})"
             ready_payload = {
                 "type": "session.ready",
                 "mode": "gemini",
@@ -497,6 +499,7 @@ async def _handle_pcm_stt_session(
                 "gemini_configured": gem_status["configured"],
                 "gemini_key_status": gem_status["key_status"],
                 "gemini_model": gem_status["model"],
+                "gemini_stt_model": gem_status.get("stt_model", gem_status["model"]),
                 "key_status": "configured" if WISPR_API_KEY else "Key not set",
                 "notice": None,
             }
@@ -883,7 +886,10 @@ if _static_dir.is_dir() and (_static_dir / "index.html").is_file():
 
     @app.get("/{full_path:path}")
     async def serve_spa_fallback(full_path: str):
-        candidate = (_static_root / full_path).resolve()
+        clean_path = full_path.lstrip("/")
+        if clean_path == "api" or clean_path.startswith("api/") or clean_path == "ws" or clean_path.startswith("ws/"):
+            raise HTTPException(status_code=404, detail="Not found")
+        candidate = (_static_root / clean_path).resolve()
         try:
             candidate.relative_to(_static_root)
         except ValueError:
