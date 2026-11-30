@@ -88,8 +88,13 @@ STOP_WORDS = {
     "மற்றும்", "ஒரு", "என்", "என்ன", "எப்படி", "எங்கு", "உள்ள", "இருக்கும்",
     "வந்து", "போகுது", "வருது", "நிற", "செய்வது", "பண்ணுவது", "தெளிக்கணும்",
     "தெளிப்பது", "தெளிக்கலாம்", "பார்க்கலாம்", "மருந்து", "செடி", "பயிர்",
+    "நோய்", "பூச்சி", "பருவம்", "அறுவடை", "அறுவடைப்", "மதுரை", "தஞ்சாவூர்",
+    "நெல்", "வாழை", "தக்காளி", "வெங்காயம்", "மஞ்சள்", "கரும்பு", "பருத்தி", "நிலக்கடலை",
     "and", "the", "in", "is", "of", "to", "my", "our", "have", "has", "what",
-    "how", "why", "medicine", "spray", "plant", "crop", "crop's", "leaves"
+    "how", "why", "medicine", "spray", "plant", "crop", "crop's", "leaves",
+    "disease", "pest", "stage", "symptom", "symptoms", "harvesting", "vegetative", "flowering",
+    "paddy", "rice", "banana", "tomato", "onion", "turmeric", "sugarcane", "cotton", "groundnut",
+    "thanjavur", "madurai", "salem", "coimbatore",
 }
 
 PUNCTUATION_CHARS = set('"\'*^:?,!();{}/+\\-~`[]@#$%&=<>|.')

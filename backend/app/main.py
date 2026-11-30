@@ -29,7 +29,7 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("vivasayi")
 
 WISPR_API_KEY = os.getenv("WISPR_API_KEY", "")
-CORS_ORIGINS = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://localhost:3000,*").split(",")
+CORS_ORIGINS = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000").split(",")
 STT_PROVIDER = os.getenv("STT_PROVIDER", "faster-whisper" if whisper_engine.is_available() else "wispr")
 
 WISPR_WS_URL = "wss://platform-api.wisprflow.ai/api/v1/dash/ws"
@@ -80,11 +80,12 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Vivasayi AI Backend", version="0.2.0", lifespan=lifespan)
 
+allowed_origins = [o.strip() for o in CORS_ORIGINS if o.strip()]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[o.strip() for o in CORS_ORIGINS],
-    allow_credentials=True,
-    allow_methods=["*"],
+    allow_origins=allowed_origins,
+    allow_credentials="*" not in allowed_origins,
+    allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],
 )
 
@@ -518,13 +519,13 @@ async def _handle_faster_whisper_session(ws: WebSocket, details: Dict[str, Any])
     except Exception as e:
         logger.error(f"Error in faster-whisper session: {e}")
         try:
-            await ws.send_json({"type": "error", "message": str(e)})
+            await ws.send_json({"type": "error", "message": "Local speech recognition encountered an error."})
         except Exception:
             pass
 
 
 async def _handle_wispr_session(ws: WebSocket):
-    """Proxy audio to Wispr Flow and return transcriptions + demo responses."""
+    """Proxy audio to Wispr Flow and execute validated agricultural tools."""
     import websockets
 
     wispr_ws = None
@@ -674,7 +675,7 @@ async def _handle_wispr_session(ws: WebSocket):
     except Exception as e:
         logger.error(f"Wispr session error: {e}")
         try:
-            await ws.send_json({"type": "error", "message": str(e)})
+            await ws.send_json({"type": "error", "message": "Wispr Flow connection encountered an error."})
         except Exception:
             pass
     finally:

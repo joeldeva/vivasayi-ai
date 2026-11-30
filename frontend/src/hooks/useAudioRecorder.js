@@ -92,6 +92,12 @@ export function useAudioRecorder({
 
   const startRecording = useCallback(async () => {
     try {
+      if (!navigator?.mediaDevices?.getUserMedia) {
+        const unavailErr = new Error('Browser microphone API is unavailable (requires HTTPS or localhost).');
+        unavailErr.code = 'MIC_UNAVAILABLE';
+        throw unavailErr;
+      }
+
       // 1. Get user media with acoustic echo cancellation and noise suppression
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
@@ -183,6 +189,11 @@ export function useAudioRecorder({
     } catch (err) {
       console.error('Failed to start recording:', err);
       setIsRecording(false);
+      if (err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError') {
+        err.code = 'MIC_PERMISSION_DENIED';
+      } else if (err?.name === 'NotFoundError' || err?.name === 'DevicesNotFoundError') {
+        err.code = 'MIC_NOT_FOUND';
+      }
       throw err;
     }
   }, [sampleRate, flushAudioBuffer, onSilenceDetected]);

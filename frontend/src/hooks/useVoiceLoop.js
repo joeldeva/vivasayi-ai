@@ -234,10 +234,8 @@ export function useVoiceLoop() {
       recorderStop();
       stopWebSpeech();
 
-      // Clean [DEMO] or [Notice] tags for audio utterance
-      const cleanVoiceText = text
-        .replace(/^\[DEMO\]\s*/i, '')
-        .replace(/^\[Notice\]\s*/i, '');
+      // Strip internal [Notice] tag for clean TTS playback
+      const cleanVoiceText = text.replace(/^\[Notice\]\s*/i, '');
 
       const ttsLang = getSpeechSynthesisLang(lang || langRef.current);
 
@@ -329,7 +327,7 @@ export function useVoiceLoop() {
         return;
       }
 
-      // Regular query: send to backend for demo agricultural response
+      // Forward recognized utterance to backend modular tool-calling pipeline
       if (wsRef.current?.readyState === WebSocket.OPEN) {
         wsRef.current.send(
           JSON.stringify({
@@ -339,14 +337,14 @@ export function useVoiceLoop() {
           })
         );
       } else {
-        // Offline / fallback response
-        const fallbackText =
-          language === 'ta'
-            ? '[DEMO] வணக்கம்! இது விவசாயி AI-ன் டெமோ பதில். பயிர் மற்றும் உரம் பற்றிய கேள்விகளுக்கு தயாராக உள்ளேன்.'
-            : '[DEMO] Hello! This is a demo response from Vivasayi AI. I am ready to advise on your farming and crops.';
-        setAssistantText(fallbackText);
-        lastResponseRef.current = fallbackText;
-        speakAndResume(fallbackText, language);
+        // Honest offline warning (never fabricate agricultural or financial tool data)
+        const offlineMsg =
+          (language || langRef.current) === 'ta'
+            ? 'பின்புல சேவையகத்துடன் இணைப்பு துண்டிக்கப்பட்டுள்ளது. இணையம் அல்லது சேவையகத்தைச் சரிபார்க்கவும்.'
+            : 'Backend speech server is offline. Unable to run farm tools or fabricate responses.';
+        setError(offlineMsg);
+        setAssistantText(offlineMsg);
+        speakAndResume(offlineMsg, language || langRef.current);
       }
     },
     [speak, speakAndResume, resumeListening, recorderStop]
@@ -609,6 +607,35 @@ export function useVoiceLoop() {
       }
     } catch (err) {
       console.error('Failed to start voice loop:', err);
+      const isPermDenied =
+        err?.code === 'MIC_PERMISSION_DENIED' ||
+        err?.name === 'NotAllowedError' ||
+        err?.name === 'PermissionDeniedError';
+      const isMicMissing =
+        err?.code === 'MIC_NOT_FOUND' ||
+        err?.code === 'MIC_UNAVAILABLE' ||
+        err?.name === 'NotFoundError';
+
+      if (isPermDenied) {
+        const msg =
+          langRef.current === 'ta'
+            ? 'மைக்ரோஃபோன் அனுமதி மறுக்கப்பட்டது. உலாவி அமைப்பில் மைக்ரோஃபோனை அனுமதித்து மீண்டும் தொடவும்.'
+            : 'Microphone permission denied. Please allow microphone access in your browser and tap the orb.';
+        setError(msg);
+        setState('error');
+        return;
+      }
+
+      if (isMicMissing) {
+        const msg =
+          langRef.current === 'ta'
+            ? 'மைக்ரோஃபோன் கருவி கிடைக்கவில்லை அல்லது உலாவி ஆதரிக்கவில்லை (localhost / HTTPS தேவை).'
+            : 'No microphone detected or browser audio capture unavailable (requires localhost or HTTPS).';
+        setError(msg);
+        setState('error');
+        return;
+      }
+
       modeRef.current = 'webspeech';
       setActiveStt('webspeech');
       setSttLabel('Web Speech API (Fallback)');

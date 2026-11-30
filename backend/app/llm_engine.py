@@ -172,29 +172,7 @@ def _extract_acreage(text: str) -> Optional[float]:
 
 def _extract_crop(text: str, context: SessionContext) -> Optional[str]:
     """Extract crop name from text or fallback to session context."""
-    t = text.lower()
-    if any(k in t for k in ["நெல்", "அரிசி", "paddy", "rice"]):
-        return "paddy"
-    if any(k in t for k in ["தக்காளி", "tomato"]):
-        return "tomato"
-    if any(k in t for k in ["வெங்காயம்", "சின்ன வெங்காயம்", "onion", "shallot"]):
-        return "onion"
-    if any(k in t for k in ["மஞ்சள்", "turmeric"]):
-        return "turmeric"
-    if any(k in t for k in ["கரும்பு", "sugarcane"]):
-        return "sugarcane"
-    if any(k in t for k in ["பருத்தி", "cotton"]):
-        return "cotton"
-    if any(k in t for k in ["வாழை", "banana"]):
-        return "banana"
-    if any(k in t for k in ["நிலக்கடலை", "வேர்க்கடலை", "groundnut", "peanut"]):
-        return "groundnut"
-    if any(k in t for k in ["மக்காச்சோளம்", "maize", "corn"]):
-        return "maize"
-    if any(k in t for k in ["கத்திரிக்காய்", "brinjal", "eggplant"]):
-        return "brinjal"
-    # Fallback to session context if available
-    return context.last_crop
+    return extract_crop_from_text(text) or context.last_crop
 
 
 MARKET_PLACE_ALIASES = {
@@ -704,7 +682,14 @@ class SemanticRuleExtractor:
             )
 
         # 1D. Correct / edit expense entry
-        if has_any(["மாற்று", "மாத்து", "திருத்து", "edit expense", "correct expense", "update expense", "change last", "correct last", "change amount"]):
+        if (
+            has_any(["மாற்று", "மாத்து", "திருத்து", "edit expense", "correct expense", "update expense", "change last", "correct last", "change amount"])
+            or (
+                has_any(["change", "correct", "edit", "update"])
+                and _match_item_and_category(text)[0] is not None
+                and _extract_amount(text) is not None
+            )
+        ):
             args = {}
             id_m = re.search(r'(?:#|id\s*|எண்\s*)(\d+)', t, re.I)
             if id_m:
@@ -766,7 +751,7 @@ class SemanticRuleExtractor:
 
         # 1F. Partial / Balance Sale Payment Received (without creating a new sale!)
         is_payment_collection = (
-            has_any(["பாக்கி பணம்", "பாக்கி தொகை", "வரவேண்டிய பணம்", "பணம் வந்தது", "பணம் தந்தார்", "payment from", "paid towards", "partial payment", "collected balance", "received payment"])
+            has_any(["பாக்கி பணம்", "பாக்கி தொகை", "வரவேண்டிய பணம்", "பணம் வந்தது", "பணம் தந்தார்", "payment from", "paid towards", "partial payment", "balance payment", "gave balance", "paid balance", "collected balance", "received payment"])
             and not has_any(["வித்தேன்", "விற்றேன்", "sold"])
         )
         if is_payment_collection:
@@ -1074,7 +1059,7 @@ class SemanticRuleExtractor:
             )
 
         # 10. Source-grounded Crop Advisory RAG: நோய், பூச்சி, மருந்து, புழு, கருகல், புள்ளி, அழுகல், சுருட்டு, pest, disease, symptom, advisory
-        if has_any(["நோய்", "பூச்சி", "மருந்து", "புழு", "கருகல்", "புள்ளி", "அழுகல்", "சுருட்டு", "வாடல்", "வெண்கதிர்", "மஞ்சள் ஆகுது", "தீய்ந்து", "துளைப்பான்", "pest", "disease", "symptom", "blight", "borer", "wilt", "rot", "remedy", "advisory", "spray", "cure"]):
+        if has_any(["நோய்", "பூச்சி", "மருந்து", "புழு", "கருகல்", "புள்ளி", "அழுகல்", "சுருட்டு", "வாடல்", "வெண்கதிர்", "மஞ்சள் ஆகுது", "தீய்ந்து", "துளைப்பான்", "pest", "disease", "symptom", "spot", "spots", "yellowing", "curling", "blight", "borer", "wilt", "rot", "remedy", "advisory", "spray", "cure"]):
             crop = _extract_crop(text, context)
             loc = _extract_district(text, context)
             stage = _extract_growth_stage(text, context)

@@ -189,7 +189,7 @@ def init_db():
         logger.error(f"Failed to initialize database at {DB_PATH}: {e}")
 
 
-def log_interaction(speaker: str, text: str, language: str = "en", is_demo: bool = True):
+def log_interaction(speaker: str, text: str, language: str = "en", is_demo: bool = False):
     """Persist a spoken interaction to the database volume."""
     try:
         with sqlite3.connect(DB_PATH) as conn:

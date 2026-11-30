@@ -7,7 +7,7 @@ ITEM_CATEGORY_RULES: List[Tuple[List[str], str, str]] = [
     (["களை எடுப்பு கூலி", "களை எடுப்பு", "களையெடுத்தல்", "களை கூலி", "weeding labor", "weeding"], "களை எடுப்பு கூலி (Weeding Labor)", "labor"),
     (["நடவு கூலி", "நடவு", "transplanting", "planting labor"], "நடவு கூலி (Planting Labor)", "labor"),
     (["அறுவடை கூலி", "harvesting labor", "harvest labor"], "அறுவடை கூலி (Harvesting Labor)", "labor"),
-    (["ஆள் கூலி", "வேலை ஆள்", "கூலி செலவு", "கூலி", "farm labor", "labour", "labor", "wages"], "ஆள் கூலி (Farm Labor)", "labor"),
+    (["ஆள் கூலி", "வேலை ஆள்", "கூலி செலவு", "கூலி", "coolie", "cooli", "kooli", "farm labor", "labour", "labor", "wages"], "ஆள் கூலி (Farm Labor)", "labor"),
 
     (["தொழு உரம்", "மண்புழு உரம்", "vermicompost", "compost", "manure"], "இயற்கை உரம் (Compost)", "fertilizer"),
     (["காம்ப்ளக்ஸ்", "complex", "npk"], "காம்ப்ளக்ஸ் உரம் (NPK)", "fertilizer"),
@@ -101,8 +101,12 @@ def parse_transaction_date(text: str, reference_date: Optional[date] = None) -> 
 def extract_crop_from_text(text: str) -> Optional[str]:
     t = text.lower()
     for keywords, canonical in CROP_KEYWORDS:
-        if any(k in t for k in keywords):
-            return canonical
+        for k in keywords:
+            if k.isascii():
+                if re.search(rf'\b{re.escape(k)}\b', t):
+                    return canonical
+            elif k in t:
+                return canonical
     return None
 
 

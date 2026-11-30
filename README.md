@@ -1,133 +1,134 @@
-# 🌾 Vivasayi AI — Voice-Only Agricultural Assistant
+# 🌾 Vivasayi AI — Voice-First Agricultural Assistant & Farm Dashboard
 
-Vivasayi AI is a voice-only conversational assistant designed for Indian farmers, starting with Tamil Nadu. It provides an accessible, mobile-first voice interface with zero required manual interaction after the initial tap to activate.
+Vivasayi AI is an accessible, cream-and-forest-green agricultural intelligence dashboard built for farmers in Tamil Nadu and India. After one initial microphone permission tap, every dashboard view, filter, date range, agronomic query, bookkeeping entry, and financial calculation works **100% by voice alone** across **Tamil**, **English**, and **Tanglish**.
 
 ---
 
-## ⚡ 1-Command Startup (Docker Compose)
+## ⚡ 1-Command Zero-Config Startup
 
-The entire application starts with a single command with **zero manual configuration, no `.env` file, and no API keys required**:
+The entire stack starts cleanly with **no `.env` file, no API keys, and no manual setup**:
 
 ```bash
 docker compose up --build
 ```
 
-- **Frontend (Web Application):** [`http://localhost:5173`](http://localhost:5173)
-- **Backend API & Health:** [`http://localhost:8000/health`](http://localhost:8000/health)
-- **Interactions Audit:** [`http://localhost:8000/interactions`](http://localhost:8000/interactions)
+- **Dashboard UI:** [`http://localhost:5173`](http://localhost:5173)
+- **Backend Health & Provider Status:** [`http://localhost:8000/health`](http://localhost:8000/health)
+- **Registered Tools Inspection:** [`http://localhost:8000/tools`](http://localhost:8000/tools)
+- **Dashboard Snapshot API:** [`http://localhost:5173/api/dashboard`](http://localhost:5173/api/dashboard)
 
-> [!NOTE]
-> **Zero Configuration & Safe Defaults**: All environment variables have safe defaults. Missing API keys will **never** cause startup failures or crashes. The app automatically defaults to **faster-whisper** (local CPU engine, discovering any existing model cache first), retains **Wispr Flow** as an optional cloud engine, and uses **Web Speech API** as fallback. Active providers and fallback status are reported honestly on the UI.
+Optional environment variables are documented in [`.env.example`](.env.example). Missing API keys **never** crash the application; they report `"Key not set"` honestly on screen and by voice while all independent features continue operating.
 
 ---
 
-## 🚀 Key Architectural Features
+## 📊 Honest Feature Availability Status
 
-- **Multi-Engine Speech Recognition Pipeline:**
-  1. **Faster-Whisper (Local CPU Engine):** Powered by [SYSTRAN/faster-whisper](https://github.com/SYSTRAN/faster-whisper) (CTranslate2). Discovers and reuses pre-cached or installed models first.
-  2. **Wispr Flow Realtime WebSocket API:** Optional cloud provider streaming 16kHz PCM audio when `WISPR_API_KEY` is supplied.
-  3. **Web Speech API Fallback:** Seamless browser-native fallback if local engines or cloud connections are unavailable.
-- **Honest Active Provider Reporting:** Never misrepresents fallback usage. Displays exact active STT engine (`Faster-Whisper`, `Wispr Flow`, or `Web Speech Fallback`) and active TTS voice directly on the UI.
-- **Tamil TTS Voice & Engine Detection:** Detects available browser Tamil voices (e.g. Google தமிழ், Microsoft Valluvar) and reports fallback status if native Tamil TTS is unavailable.
-- **Tamil, English & Tanglish / Code-Mixed Support:** Supports Tamil (`ta`), English (`en`), and automatic language detection for Tanglish code-mixed agricultural queries.
-- **Hands-Free Continuous Voice Loop:** After tapping the orb once to grant microphone permission and activate the session, no further touches are required:
-  $$\text{LISTENING} \longrightarrow \text{THINKING} \longrightarrow \text{SPEAKING} \longrightarrow \text{LISTENING}$$
-- **Energy-Based Voice Activity Detection (VAD):** Reuses DSP energy-based silence detection from [Rasa Voice Interface](https://github.com/RasaHQ/rasa-voice-interface), detecting 1.4s of trailing silence to finalize speech automatically.
-- **Anti-Self-Hearing Mechanism:** Hardware WebRTC echo cancellation + microphone state gating during TTS playback + 350ms acoustic cooldown to avoid room reverberation and self-transcription.
-- **Spoken Voice Commands:**
-  - `stop` / `நிறுத்து` — Pauses the assistant, gives a goodbye response, and transitions to idle.
-  - `repeat` / `மீண்டும் சொல்லு` — Re-speaks the last assistant message.
-  - `continue` / `தொடர்` — Confirms and resumes active listening.
-  - `change language` / `மொழி மாற்று` — Toggles active language dynamically.
-- **Docker Compose & Persistent Volumes:** Multi-container deployment (`compose.yaml`) with Nginx reverse proxy, FastAPI backend, persistent SQLite database volume (`vivasayi_data`), and persistent model cache (`whisper_cache`).
-- **AGMARKNET / data.gov.in Market Intelligence:** Queries live daily mandi prices via `data.gov.in` (`9ef84268-d588-465a-a308-a864a43d0070`) when `DATA_GOV_API_KEY` is provided. If the key is omitted, gracefully displays/announces `"Key not set"` and uses an attributed downloaded AGMARKNET dataset (`backend/app/data/agmarknet_tn_snapshot.json`) with visible dates, normalized Quintal & Kg prices, and cross-market comparison tables.
-- **Zero-Input Agricultural UI:** Mobile-first green and cream palette (`#166534`, `#fdf9e8`), large glowing voice orb with animated audio wave rings, live transcript displays, and status indicators. **No text inputs.**
+| Feature / Subsystem | Default (No `.env`, Zero Keys) | Enhanced with Optional Configuration | Fallback / Offline Behavior |
+|---|---|---|---|
+| **Speech-to-Text (STT)** | **Available** via local `faster-whisper` CPU (auto-discovers cached HuggingFace models first) | **Wispr Flow Cloud STT** when `WISPR_API_KEY` is configured | **Web Speech API** fallback when browser-supported; Mic permission denial is flagged explicitly (never masked as working) |
+| **Text-to-Speech (TTS)** | **Available** via Browser `SpeechSynthesis`; scans and reports native Tamil voices (e.g. Microsoft Valluvar / Google தமிழ்) | Native OS Tamil voice pack improves Tamil pronunciation | Transparently displays `"No Native Tamil Voice"` if OS lacks one |
+| **Intent & Parameter NLU** | **Available** via deterministic Bilingual `SemanticRuleExtractor` | **Ollama (`qwen3.5:4b`)** on `host.docker.internal:11434` for general NLU | Deterministic rules execute directly even if Ollama is stopped; LLM never computes money or invents facts |
+| **Persistent Farm Memory** | **Available** (SQLite `/app/data/vivasayi.db` in Docker volume `vivasayi_data`) | Auto-hydrates farmer location, plots, and acreage into new sessions | Unset profile fields remain `Not set` (`None`); never fabricated |
+| **Voice Expense Bookkeeping** | **Available** (multi-expense extraction, two-step confirmation, undo, category charts) | Persists across container restarts via `vivasayi_data` | 100% offline SQLite ACID transactions + backend arithmetic |
+| **Sales & Revenue Tracking** | **Available** (partial payments, buyer balances, farm vs household isolation) | Full payment history via `vivasayi_data` | 100% offline SQLite storage & deterministic balances |
+| **Deterministic Profit Engine** | **Available** (crop-wise P&L, margin %, break-even price, cash flow, receivables) | Connects live/snapshot AGMARKNET rates for `[PROJECTION]` proceeds | Clearly flags missing recorded costs (`₹0` never replaced by guesses) |
+| **Weather Intelligence** | **Available** via [Open-Meteo](https://open-meteo.com/) (no API key required; 38 TN districts + disambiguation) | Timestamped SQLite cache (`weather_cache`, 30m TTL) | Serves labeled `CACHED (STALE Xm AGO)` or labeled seasonal climate estimate if offline |
+| **Mandi Market Prices** | **Attributed Dated Snapshot** (`2026-11-28`, `"Key not set"` banner & speech notice) | **Live AGMARKNET API** (`data.gov.in`) when `DATA_GOV_API_KEY` is provided | Supports user-placed CSV/JSON snapshots in `backend/app/data/`; never fabricates live prices |
+| **Crop Advisory RAG (FTS5)** | **Available** (offline SQLite FTS5 BM25 over verified TNAU & Tamil Agri corpora) | Multi-turn voice slot-filling (crop, location, growth stage) | Refuses to guess dosages for unknown symptoms; refers farmer to Kisan Call Centre (`1800-180-1551`) |
+| **7-View Voice Dashboard** | **Available** (`Overview`, `Crop Advisory`, `Weather`, `Market`, `Expenses`, `Revenue`, `Profit`) | Auto-navigates view & updates filters/charts per tool result | Real DB & attributed datasets only |
+
+---
+
+## 🎙️ Voice Controls & Spoken Commands
+
+### Dashboard Navigation & Filtering (No Clicks Required)
+- **Switch Views:** `"Open overview"` / `"முகப்பு பக்கம்"`, `"Open advisory"` / `"பயிர் ஆலோசனை"`, `"Open weather"` / `"வானிலை பக்கம்"`, `"Open market"` / `"சந்தை பக்கம்"`, `"Open expenses"` / `"செலவு பக்கம்"`, `"Open revenue"` / `"விற்பனை பக்கம்"`, `"Open profit"` / `"லாபம் பக்கம்"`.
+- **Date Ranges:** `"Last 7 days"` / `"இந்த வாரம்"`, `"Last 30 days"` / `"இந்த மாதம்"`, `"Last 90 days"`, `"All time"` / `"அனைத்து நாட்களும்"`.
+- **Filters:** `"Filter by paddy"` / `"நெல் மட்டும் காட்டு"`, `"Show unpaid only"` / `"பாக்கி மட்டும்"`, `"Clear filters"` / `"வடிகட்டி நீக்கு"`.
+- **Loop Controls:** `"Repeat"` / `"மீண்டும் சொல்லு"`, `"Continue"` / `"தொடர்"`, `"Change language"` / `"மொழி மாற்று"`, `"Stop"` / `"நிறுத்து"`.
 
 ---
 
 ## 🛠️ Project Structure
 
-```
+```text
 WISPR/
 ├── backend/
 │   ├── app/
-│   │   ├── __init__.py
-│   │   ├── db.py                # Persistent SQLite database module
-│   │   ├── whisper_engine.py    # faster-whisper engine with local model discovery
-│   │   └── main.py              # FastAPI app, WebSocket routers, provider resolution
-│   ├── Dockerfile               # Python 3.10-slim backend with libgomp1
-│   ├── requirements.txt         # FastAPI, faster-whisper, numpy, websockets
-│   └── run.py                   # Server launcher
+│   │   ├── data/agmarknet_tn_snapshot.json  # Attributed dated AGMARKNET dataset
+│   │   ├── rag/                             # SQLite FTS5 indexer & TNAU advisory corpus
+│   │   ├── tools/                           # 27 validated backend tools & ToolRegistry
+│   │   │   ├── calculations.py              # TNAU fertilizer, yield & water math
+│   │   │   ├── crop_retrieval.py            # Grounded RAG + agronomy guide
+│   │   │   ├── dashboard_nav.py             # 7-view voice router & snapshot aggregator
+│   │   │   ├── db_ops.py                    # Atomic expense, sales & household tools
+│   │   │   ├── expense_parser.py            # Multi-expense bilingual extractor
+│   │   │   ├── farm_memory.py               # Persistent farmer profile & plot CRUD
+│   │   │   ├── market_data.py               # data.gov.in + attributed dataset market tool
+│   │   │   ├── profit_engine.py             # Deterministic P&L, break-even & cash flow
+│   │   │   ├── registry.py                  # Strict Pydantic-backed ToolRegistry
+│   │   │   ├── sales_parser.py              # Sales extraction & household scope detector
+│   │   │   ├── weather.py                   # Open-Meteo forecasts & farming implications
+│   │   │   └── weather_geo.py               # Tamil Nadu gazetteer & disambiguation
+│   │   ├── db.py                            # SQLite persistence & migrations
+│   │   ├── llm_engine.py                    # Ollama NLU + deterministic rule engine
+│   │   ├── main.py                          # FastAPI HTTP & WebSocket endpoints
+│   │   └── whisper_engine.py                # Local faster-whisper + cache discovery
+│   ├── Dockerfile
+│   └── requirements.txt
 ├── frontend/
-│   ├── public/
-│   │   └── audioProcessorWorklet.js  # AudioWorklet processor module
 │   ├── src/
 │   │   ├── components/
-│   │   │   ├── LanguageBadge.jsx    # Language selector badge
-│   │   │   ├── StatusIndicator.jsx  # Listening/Thinking/Speaking dots
-│   │   │   ├── Transcript.jsx       # Live transcript & assistant response
-│   │   │   └── VoiceOrb.jsx         # Large animated glowing voice orb
+│   │   │   ├── AgriculturalCard.jsx         # Rich contextual result cards & tables
+│   │   │   ├── DashboardNav.jsx             # 7-view nav & voice filter/date-range bar
+│   │   │   ├── DashboardViews.jsx           # Cream & forest-green view panels & charts
+│   │   │   ├── LanguageBadge.jsx            # Auto / தமிழ் / English selector
+│   │   │   ├── StatusIndicator.jsx          # High-visibility listening/thinking/speaking state
+│   │   │   ├── Transcript.jsx               # Live STT & response readout
+│   │   │   └── VoiceOrb.jsx                 # Single-tap activation & state orb
 │   │   ├── hooks/
-│   │   │   ├── useAudioRecorder.js  # 16kHz PCM capture, base64 encoder & energy VAD
-│   │   │   ├── useSpeechSynthesis.js# TTS voice scanning & Tamil voice detection
-│   │   │   └── useVoiceLoop.js      # Voice loop state machine & command handler
-│   │   ├── App.jsx                  # Main view with honest provider reporting
-│   │   ├── index.css                # Tailwind CSS + custom orb animations
-│   │   └── main.jsx                 # React root mount
-│   ├── Dockerfile               # Multi-stage build (Node 20 -> Nginx alpine)
-│   ├── nginx.conf               # Reverse proxy for static assets, /ws and /api
-│   ├── package.json
-│   ├── tailwind.config.js
-│   └── vite.config.js
-├── compose.yaml                 # Docker Compose specification with persistent volumes
-├── .env.example                 # Configuration template with safe defaults
-├── .gitignore
-├── AGENTS.md                    # Mandatory system rules & agent context guide
-├── PROGRESS.md                  # Implementation checklist and verification audit
-└── README.md
+│   │   │   ├── useAudioRecorder.js          # 16kHz PCM capture & energy VAD + mic error checks
+│   │   │   ├── useSpeechSynthesis.js        # Tamil/English TTS + voice scanning
+│   │   │   └── useVoiceLoop.js              # Continuous loop, WS sync & fallback handling
+│   │   ├── App.jsx
+│   │   └── index.css
+│   ├── Dockerfile
+│   └── nginx.conf
+├── tests/                                   # 38 automated backend/NLU/RAG/tool unit tests
+├── ARCHITECTURE.md                          # Detailed architecture & data flow documentation
+├── DEMO_SCRIPT.md                           # Step-by-step Tamil/Tanglish/English walkthrough
+├── PROGRESS.md                              # Verification checklist & engineering log
+├── AGENTS.md                                # Mandatory compliance rules
+├── .env.example
+└── compose.yaml
 ```
 
 ---
 
-## ⚙️ Running Locally (Without Docker)
+## 🧪 Running Automated Tests
 
-### Backend
 ```bash
-cd backend
-python -m venv .venv
-# Windows: .venv\Scripts\activate | Linux/macOS: source .venv/bin/activate
-pip install -r requirements.txt
-python run.py
-```
+# Backend + NLU + Tool + RAG + Dashboard test suite (38 tests)
+python -m unittest discover -s tests -v
 
-### Frontend
-```bash
-cd frontend
-npm install
-npm run dev
+# Frontend production build verification
+cd frontend && npm run build
 ```
 
 ---
 
-## 🎙️ Testing the Voice Loop
+## 🙏 Dependency, Model & Dataset Attribution
 
-1. Open `http://localhost:5173` on Chrome, Edge, or mobile browser.
-2. Observe the active badges:
-   - `STT: Faster-Whisper (Local CPU) • Cached`
-   - `TTS: Browser (Tamil: <Voice Name>)`
-3. Tap the large green voice orb once to activate.
-4. Speak naturally in English, Tamil, or Tanglish:
-   - *"What fertilizer should I use for paddy crops?"*
-   - *"பயிர்களுக்கு எந்த உரம் நல்லது?"*
-5. Stop speaking for 1.4 seconds. The assistant transitions automatically:
-   - **Listening** $\rightarrow$ **Thinking** $\rightarrow$ **Speaking** (`[DEMO] ...`) $\rightarrow$ **Listening** (unbroken hands-free continuation!).
-6. Try hands-free spoken commands:
-   - *"Repeat"* $\rightarrow$ Re-speaks the answer.
-   - *"Change language"* $\rightarrow$ Switches to Tamil/English.
-   - *"Stop"* $\rightarrow$ Pauses the assistant.
+- **Speech Recognition:** [SYSTRAN/faster-whisper](https://github.com/SYSTRAN/faster-whisper) (CTranslate2 inference on Whisper models; auto-discovers cached local HuggingFace `Systran/faster-whisper-*` snapshots). Optional cloud streaming via Wispr Flow API.
+- **Voice Activity Detection:** Energy-based PCM VAD pattern inspired by [RasaHQ/rasa-voice-interface](https://github.com/RasaHQ/rasa-voice-interface).
+- **Local NLU LLM (Optional):** [Ollama](https://ollama.com/) (`qwen3.5:4b`) with deterministic rule fallback (`SemanticRuleExtractor`).
+- **Agronomic Corpus (RAG):** Tamil Nadu Agricultural University ([TNAU Agritech Portal](https://agritech.tnau.ac.in/)) and Vinod Anbalagan ([`tamil-agri-dataset-`](https://github.com/VinodAnbalagan/tamil-agri-dataset-)).
+- **Weather Data:** [Open-Meteo Weather & Geocoding APIs](https://open-meteo.com/) (free, open meteorological API without API key requirements).
+- **Market Data:** Government of India Open Government Data Platform — [AGMARKNET Daily Mandi Prices (`data.gov.in`)](https://data.gov.in/catalog/current-daily-price-various-commodities-various-markets-mandi) (Resource `9ef84268-d588-465a-a308-a864a43d0070`).
+- **Core Stack:** FastAPI, Uvicorn, WebSockets, SQLite 3 (with FTS5), React 19, Vite 6, Tailwind CSS 3.
 
 ---
 
 ## 📄 License
 
-MIT License. Built for farmers with ❤️.
+MIT License. Built with transparency and voice accessibility for farmers.
