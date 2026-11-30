@@ -52,7 +52,10 @@ def get_gemini_model() -> str:
 
 
 def get_gemini_stt_model() -> str:
-    return os.getenv("GEMINI_STT_MODEL", "gemini-3-flash-preview").strip() or "gemini-3-flash-preview"
+    return (
+        os.getenv("GEMINI_STT_MODEL", "gemini-3.1-flash-lite-preview").strip()
+        or "gemini-3.1-flash-lite-preview"
+    )
 
 
 def is_gemini_configured() -> bool:
@@ -207,8 +210,9 @@ async def extract_intent_with_gemini(
     system_prompt = (
         "You are the NLU router for Vivasayi AI, a voice-first agricultural assistant for Indian farmers.\n"
         "Understand Tamil, English, and Tanglish (code-mixed Tamil written in Latin or Tamil script).\n"
-        "Your ONLY job is to choose the single best backend tool function call and extract exact parameters from the utterance.\n"
+        "Your ONLY job is to choose the required backend tool function call(s) and extract exact parameters from the utterance.\n"
         "Rules:\n"
+        "- When the farmer clearly asks for multiple independent actions, emit each required function call in spoken order (maximum 3).\n"
         "- NEVER invent prices, dosages, weather data, dates, expenses, sales, or profile fields not stated by the user or session context.\n"
         "- If the utterance is a greeting or unclear request without a matching tool, do NOT call a tool.\n"
         f"- Active session context: {json.dumps(context_summary, ensure_ascii=False)}"
@@ -237,21 +241,42 @@ async def extract_intent_with_gemini(
         _last_error_reason = None
 
         fcalls = getattr(response, "function_calls", None) or []
+        valid_calls = []
         for fc in fcalls:
             fn_name = getattr(fc, "name", None)
             if fn_name and (valid_tool_names is None or fn_name in valid_tool_names):
                 args = dict(getattr(fc, "args", None) or {})
-                return {
-                    "intent": fn_name,
-                    "tool_name": fn_name,
-                    "arguments": args,
-                    "provider": f"Gemini ({model})",
-                }
+                valid_calls.append({"tool_name": fn_name, "arguments": args})
+                if len(valid_calls) >= 3:
+                    break
+        if valid_calls:
+            first = valid_calls[0]
+            return {
+                "intent": "multi_intent" if len(valid_calls) > 1 else first["tool_name"],
+                "tool_name": first["tool_name"],
+                "arguments": first["arguments"],
+                "tool_calls": valid_calls,
+                "provider": f"Gemini ({model})",
+            }
 
         # Fallback: parse JSON text if model replied inline without tool call object
         raw_txt = (getattr(response, "text", None) or "").strip()
         if raw_txt.startswith("{") and raw_txt.endswith("}"):
             parsed = json.loads(raw_txt)
+            parsed_calls = [
+                {"tool_name": c.get("tool_name"), "arguments": dict(c.get("arguments") or {})}
+                for c in (parsed.get("tool_calls") or [])[:3]
+                if c.get("tool_name") and (valid_tool_names is None or c.get("tool_name") in valid_tool_names)
+            ]
+            if parsed_calls:
+                first = parsed_calls[0]
+                return {
+                    "intent": "multi_intent" if len(parsed_calls) > 1 else first["tool_name"],
+                    "tool_name": first["tool_name"],
+                    "arguments": first["arguments"],
+                    "tool_calls": parsed_calls,
+                    "provider": f"Gemini ({model})",
+                }
             tname = parsed.get("tool_name") or parsed.get("intent")
             if tname and (valid_tool_names is None or tname in valid_tool_names):
                 return {
@@ -356,6 +381,9 @@ async def transcribe_pcm_with_gemini(
     )
     prompt = (
         f"Transcribe the farmer's speech verbatim in {lang_hint}. "
+        "Preserve code-mixed agricultural words and render likely Tamil/Tanglish terms accurately; "
+        "common examples include nellu (paddy), urea, coolie, thakkali (tomato), and Thanjavur. "
+        "Do not translate the farmer's request. "
         "If the audio contains only silence or background noise, return an empty string for text. "
         'Respond strictly as JSON: {"text": "<transcript>", "language": "ta" | "en"}.'
     )

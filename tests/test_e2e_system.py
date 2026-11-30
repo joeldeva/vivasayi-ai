@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT_DIR / "backend"))
 from app import db  # noqa: E402
 from app import gemini_service  # noqa: E402
 from app import whisper_engine  # noqa: E402
-from app.llm_engine import SessionContext, SemanticRuleExtractor  # noqa: E402
+from app.llm_engine import SessionContext, SemanticRuleExtractor, extract_intent_with_llm  # noqa: E402
 from app.main import execute_farmer_command, resolve_stt_provider  # noqa: E402
 
 
@@ -66,12 +66,14 @@ class TestEndToEndSystem(unittest.TestCase):
             self.assertEqual(r_exp_ok["ui_card"]["data"]["total_amount"], 2000.0)
 
             # Correct urea expense from 1200 to 1500
-            r_corr = await execute_farmer_command(
+            r_corr_req = await execute_farmer_command(
                 "Change urea amount to 1500 rupees",
                 "en",
                 ctx,
                 *stt,
             )
+            self.assertTrue(r_corr_req["pending_confirmation"])
+            r_corr = await execute_farmer_command("yes", "en", ctx, *stt)
             self.assertEqual(r_corr["ui_view"], "expenses")
             self.assertEqual(r_corr["ui_card"]["data"]["total_amount"], 2300.0)
 
@@ -93,12 +95,14 @@ class TestEndToEndSystem(unittest.TestCase):
             self.assertEqual(rev_summary["total_outstanding"], 7000.0)
 
             # Record partial payment of 2000 -> received 17000, balance 5000
-            r_pay = await execute_farmer_command(
+            r_pay_req = await execute_farmer_command(
                 "Ramesh gave 2000 rupees balance payment",
                 "en",
                 ctx,
                 *stt,
             )
+            self.assertTrue(r_pay_req["pending_confirmation"])
+            r_pay = await execute_farmer_command("confirm", "en", ctx, *stt)
             self.assertEqual(r_pay["ui_view"], "revenue")
             self.assertEqual(r_pay["ui_card"]["data"]["payment_summary"]["total_received"], 17000.0)
             self.assertEqual(r_pay["ui_card"]["data"]["payment_summary"]["total_outstanding"], 5000.0)
@@ -215,6 +219,48 @@ class TestEndToEndSystem(unittest.TestCase):
             self.assertEqual(r_bad_tx.status, "needs_clarification")
 
         asyncio.run(run_regressions())
+
+    def test_04_weather_today_is_not_misrouted_as_dashboard_date_filter(self):
+        """A relative date inside a weather question belongs to weather, not dashboard navigation."""
+        ctx = SessionContext()
+        for phrase in (
+            "What is the weather in Thanjavur for today?",
+            "Madurai weather today",
+            "இன்று தஞ்சாவூர் வானிலை எப்படி இருக்கு?",
+        ):
+            nlu = SemanticRuleExtractor.parse(phrase, ctx)
+            self.assertEqual(nlu.tool_name, "get_weather", phrase)
+
+    def test_05_explicit_multi_intent_runs_multiple_read_only_tools(self):
+        """Strong sequencing phrases can run multiple deterministic tools in spoken order."""
+        async def scenario():
+            ctx = SessionContext()
+            phrase = "Calculate fertilizer for 2 acres paddy and then estimate yield for 2 acres paddy"
+            with patch.dict(os.environ, {"GEMINI_API_KEY": "", "OLLAMA_BASE_URL": ""}, clear=False):
+                nlu = await extract_intent_with_llm(phrase, ctx)
+                self.assertEqual(nlu.intent, "multi_intent")
+                self.assertEqual(
+                    [call["tool_name"] for call in nlu.tool_calls],
+                    ["calculate_fertilizer", "calculate_yield_estimate"],
+                )
+                response = await execute_farmer_command(
+                    phrase, "en", ctx, "faster-whisper", "Faster-Whisper"
+                )
+                self.assertEqual(len(response["tool_calls"]), 2)
+                self.assertTrue(all(call["status"] == "success" for call in response["tool_calls"]))
+                self.assertEqual(response["ui_view"], "advisory")
+
+        asyncio.run(scenario())
+
+    def test_06_asr_tanglish_crop_variants_remain_actionable(self):
+        """Common phonetic STT spellings still resolve to the intended crop."""
+        parsed = SemanticRuleExtractor.parse(
+            "nella uq urea fertilizer evlo venum for 2 acres",
+            SessionContext(),
+        )
+        self.assertEqual(parsed.tool_name, "calculate_fertilizer")
+        self.assertEqual(parsed.arguments.get("crop"), "paddy")
+        self.assertEqual(parsed.arguments.get("acreage"), 2.0)
 
 
 if __name__ == "__main__":

@@ -1230,7 +1230,7 @@ registry.register(
     ],
     handler=correct_expense,
     ui_card_type="expense_ledger",
-    requires_confirmation=False,
+    requires_confirmation=True,
 )
 
 registry.register(
@@ -1243,7 +1243,7 @@ registry.register(
     ],
     handler=delete_expense,
     ui_card_type="expense_ledger",
-    requires_confirmation=False,
+    requires_confirmation=True,
 )
 
 registry.register(
@@ -1336,7 +1336,7 @@ registry.register(
     ],
     handler=record_sale_payment,
     ui_card_type="revenue_ledger",
-    requires_confirmation=False,
+    requires_confirmation=True,
 )
 
 registry.register(
@@ -1356,7 +1356,7 @@ registry.register(
     ],
     handler=correct_sale,
     ui_card_type="revenue_ledger",
-    requires_confirmation=False,
+    requires_confirmation=True,
 )
 
 registry.register(

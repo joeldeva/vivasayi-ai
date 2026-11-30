@@ -3,6 +3,7 @@ import json
 import asyncio
 import base64
 import logging
+import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Tuple, Dict, Any, Optional
@@ -28,7 +29,11 @@ from .llm_engine import (
     OLLAMA_MODEL,
 )
 
-load_dotenv()
+# Load only the backend-local dotenv file.  Searching the current working
+# directory made test runs silently consume credentials from the repository
+# root and spend real provider quota. Docker Compose still loads root .env in
+# configured runs, while zero-config and unit-test processes remain isolated.
+load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("vivasayi")
@@ -45,6 +50,58 @@ STT_PROVIDER = os.getenv(
 )
 
 WISPR_WS_URL = "wss://platform-api.wisprflow.ai/api/v1/dash/ws"
+MAX_AUDIO_CHUNK_BYTES = int(os.getenv("MAX_AUDIO_CHUNK_BYTES", "65536"))
+MAX_AUDIO_BUFFER_BYTES = int(os.getenv("MAX_AUDIO_BUFFER_BYTES", "960000"))
+MAX_COMMAND_CHARS = int(os.getenv("MAX_COMMAND_CHARS", "2000"))
+
+
+def is_allowed_websocket_origin(origin: Optional[str]) -> bool:
+    """Apply the HTTP CORS allowlist to browser WebSocket handshakes.
+
+    Non-browser/native clients normally omit Origin and remain supported.
+    Browsers always send it, so an unexpected website cannot drive a farmer's
+    open session or consume speech-provider quota.
+    """
+    if not origin:
+        return True
+    normalized = origin.rstrip("/")
+    configured = {value.strip().rstrip("/") for value in CORS_ORIGINS if value.strip()}
+    if "*" in configured or normalized in configured:
+        return True
+    if not CORS_ORIGIN_REGEX:
+        return False
+    try:
+        return re.fullmatch(CORS_ORIGIN_REGEX, normalized) is not None
+    except re.error:
+        logger.error("Invalid CORS_ORIGIN_REGEX; rejecting non-allowlisted WebSocket origin")
+        return False
+
+
+def decode_audio_chunk(encoded: Any) -> bytes:
+    """Strictly decode one bounded PCM chunk from an untrusted socket client."""
+    if not isinstance(encoded, str) or not encoded:
+        return b""
+    # Base64 expands input by roughly 4/3; check before allocating the decode.
+    max_encoded_chars = ((MAX_AUDIO_CHUNK_BYTES + 2) // 3) * 4
+    if len(encoded) > max_encoded_chars:
+        raise ValueError("Audio chunk is too large")
+    try:
+        decoded = base64.b64decode(encoded, validate=True)
+    except (ValueError, base64.binascii.Error) as exc:
+        raise ValueError("Audio chunk is not valid base64") from exc
+    if len(decoded) > MAX_AUDIO_CHUNK_BYTES:
+        raise ValueError("Audio chunk is too large")
+    return decoded
+
+
+def normalized_command_text(value: Any) -> str:
+    """Validate voice-command text before intent parsing or tool execution."""
+    if not isinstance(value, str):
+        raise ValueError("Command text must be a string")
+    text = value.strip()
+    if len(text) > MAX_COMMAND_CHARS:
+        raise ValueError("Command is too long")
+    return text
 
 
 def resolve_stt_provider() -> Tuple[str, str, Dict[str, Any]]:
@@ -160,6 +217,7 @@ async def execute_farmer_command(
     # 1. Intent & parameter extraction
     nlu_result = await extract_intent_with_llm(text, context)
     logger.info(f"NLU Result: intent={nlu_result.intent}, tool={nlu_result.tool_name}, args={nlu_result.arguments}, provider={nlu_result.provider}")
+    multi_tool_results = []
 
     # 2. Handle two-step confirmation for pending actions
     if nlu_result.is_confirmation_response and context.pending_action:
@@ -188,7 +246,40 @@ async def execute_farmer_command(
                 },
             )
 
-    # 3. Tool execution via Registry
+    # 3. Multi-intent execution is deliberately limited to read-only tools.
+    # Mutations continue through the single-action confirmation path below.
+    elif len(nlu_result.tool_calls) > 1:
+        safe_multi_tools = {
+            "get_weather", "get_market_prices", "get_crop_advisory", "get_crop_info",
+            "calculate_fertilizer", "calculate_yield_estimate", "calculate_water_requirement",
+            "query_expenses", "query_sales_revenue", "query_household_finances",
+            "get_financial_summary", "analyze_farm_profit", "get_farm_memory",
+            "get_farm_activities", "navigate_dashboard",
+        }
+        for call in nlu_result.tool_calls[:3]:
+            call_name = call.get("tool_name")
+            call_args = dict(call.get("arguments") or {})
+            if call_name not in safe_multi_tools or not registry.get_tool(call_name):
+                continue
+            result = await registry.execute(call_name, call_args, confirmed=False, language=lang)
+            multi_tool_results.append((call, result))
+            if result.status not in ("success", "help"):
+                break
+        if multi_tool_results:
+            last_call, tool_result = multi_tool_results[-1]
+            nlu_result.tool_name = last_call["tool_name"]
+            nlu_result.arguments = dict(last_call.get("arguments") or {})
+        else:
+            tool_result = ToolExecutionResult(
+                tool_name="assistant_help",
+                category="general",
+                success=False,
+                status="needs_clarification",
+                spoken_text_ta="கோரிக்கைகளை ஒவ்வொன்றாகச் சொல்லுங்கள்.",
+                spoken_text_en="Please say those actions one at a time.",
+            )
+
+    # 4. Tool execution via Registry
     elif nlu_result.tool_name:
         # Contextual updates
         if nlu_result.arguments.get("crop"):
@@ -238,7 +329,7 @@ async def execute_farmer_command(
         if tool_result.tool_name in ("update_farm_memory", "delete_farm_memory"):
             context.hydrate_from_farm_memory()
 
-    # 4. Unknown intent or general query
+    # 5. Unknown intent or general query
     else:
         context.clear_pending_action()
         spoken_ta = "வணக்கம்! வானிலை, உர பரிந்துரை, காய்கறி சந்தை விலை, விளைச்சல் அல்லது வரவு-செலவு கணக்கு பற்றி கேட்கலாம்."
@@ -266,10 +357,17 @@ async def execute_farmer_command(
             },
         )
 
-    # 5. Synthesize spoken voice response based strictly on verified tool facts
-    voice_text = await synthesize_grounded_spoken_response(tool_result, language=lang, user_query=text)
+    # 6. Synthesize spoken voice response based strictly on verified tool facts
+    if multi_tool_results:
+        spoken_parts = [
+            await synthesize_grounded_spoken_response(result, language=lang, user_query=text)
+            for _, result in multi_tool_results
+        ]
+        voice_text = " ".join(part for part in spoken_parts if part)
+    else:
+        voice_text = await synthesize_grounded_spoken_response(tool_result, language=lang, user_query=text)
 
-    # 6. Automatically resolve target dashboard view & active filters
+    # 7. Automatically resolve target dashboard view & active filters
     ui_view = resolve_view_for_tool(
         tool_result.tool_name,
         tool_result.data if isinstance(tool_result.data, dict) else None,
@@ -312,7 +410,17 @@ async def execute_farmer_command(
             "arguments": nlu_result.arguments,
             "error": tool_result.error,
         },
+        "tool_calls": [
+            {
+                "name": result.tool_name,
+                "status": result.status,
+                "arguments": call.get("arguments", {}),
+                "error": result.error,
+            }
+            for call, result in multi_tool_results
+        ] or None,
         "ui_card": tool_result.ui_card,
+        "ui_cards": [result.ui_card for _, result in multi_tool_results if result.ui_card] or None,
         "ui_view": ui_view,
         "view_filters": dict(context.active_filters),
         "pending_confirmation": bool(context.pending_action or context.pending_location_confirmation),
@@ -354,7 +462,7 @@ async def health():
         "data_gov_configured": bool(data_gov_key),
         "data_gov_key_status": "configured" if data_gov_key else "Key not set",
         "faster_whisper_available": whisper_engine.is_available(),
-        "whisper_details": details,
+        "whisper_details": details if active_id == "faster-whisper" else None,
         "ollama_available": ollama_ok,
         "active_llm_model": active_llm_model,
         "registered_tools_count": len(registry.get_all_tools()),
@@ -412,14 +520,20 @@ async def get_tools():
 
 @app.get("/transactions")
 @app.get("/api/transactions")
-async def get_transactions(days: int = 30):
+async def get_transactions(request: Request, days: int = 30):
     """Retrieve financial transactions summary from SQLite persistence."""
-    return db.get_financial_summary(days=days)
+    session_id = request.headers.get("x-vivasayi-session", "")
+    try:
+        with db.session_scope(session_id):
+            return db.get_financial_summary(days=days)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.get("/dashboard")
 @app.get("/api/dashboard")
 async def get_dashboard(
+    request: Request,
     date_range: Optional[str] = "30d",
     days: Optional[int] = None,
     crop: Optional[str] = None,
@@ -428,26 +542,40 @@ async def get_dashboard(
     payment_status: Optional[str] = None,
 ):
     """Return real aggregated dashboard snapshot across overview, advisory, weather, market, expenses, revenue, and profit."""
-    return await build_dashboard_snapshot(
-        date_range=date_range,
-        days=days,
-        crop=crop,
-        district=district,
-        category=category,
-        payment_status=payment_status,
-    )
+    session_id = request.headers.get("x-vivasayi-session", "")
+    try:
+        with db.session_scope(session_id):
+            return await build_dashboard_snapshot(
+                date_range=date_range,
+                days=days,
+                crop=crop,
+                district=district,
+                category=category,
+                payment_status=payment_status,
+            )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.get("/interactions")
 @app.get("/api/interactions")
-async def get_interactions(limit: int = 20):
+async def get_interactions(request: Request, limit: int = 20):
     """Retrieve persisted interactions from the database volume."""
-    return {"interactions": db.get_recent_interactions(limit)}
+    session_id = request.headers.get("x-vivasayi-session", "")
+    try:
+        with db.session_scope(session_id):
+            return {"interactions": db.get_recent_interactions(limit)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 # -- WebSocket: Speech endpoint --
 @app.websocket("/ws/speech")
 async def websocket_speech(ws: WebSocket):
+    if not is_allowed_websocket_origin(ws.headers.get("origin")):
+        logger.warning("Rejected WebSocket connection from disallowed origin")
+        await ws.close(code=1008, reason="Origin not allowed")
+        return
     await ws.accept()
     logger.info("Client WebSocket connected")
 
@@ -477,14 +605,16 @@ async def _handle_pcm_stt_session(
     logger.info(f"Starting {stt_mode} speech session")
     audio_buffer = bytearray()
     current_language = "auto"
-    session_context = SessionContext()
-    session_context.hydrate_from_farm_memory()
 
     try:
         # 1. Receive session config from client
         config_msg = await ws.receive_text()
         config_data = json.loads(config_msg)
         current_language = config_data.get("language", "auto")
+        resolved_session_id, _ = db.activate_session(config_data.get("session_id"))
+        db.init_db()
+        session_context = SessionContext()
+        session_context.hydrate_from_farm_memory()
 
         # 2. Send ready confirmation with accurate provider metadata
         gem_status = gemini_service.get_gemini_status()
@@ -502,6 +632,7 @@ async def _handle_pcm_stt_session(
                 "gemini_stt_model": gem_status.get("stt_model", gem_status["model"]),
                 "key_status": "configured" if WISPR_API_KEY else "Key not set",
                 "notice": None,
+                "session_id": resolved_session_id,
             }
         else:
             model_name = details.get("model_name_or_path", "tiny")
@@ -520,6 +651,7 @@ async def _handle_pcm_stt_session(
                 "whisper_model": str(model_name),
                 "is_local": is_local,
                 "notice": "Wispr API key not set. Local Faster-Whisper engine active." if not WISPR_API_KEY else None,
+                "session_id": resolved_session_id,
             }
 
         await ws.send_json(ready_payload)
@@ -539,7 +671,18 @@ async def _handle_pcm_stt_session(
                         # Base64 encoded 16kHz Int16 PCM chunk
                         b64_data = data.get("audio", "")
                         if b64_data:
-                            chunk_bytes = base64.b64decode(b64_data)
+                            try:
+                                chunk_bytes = decode_audio_chunk(b64_data)
+                            except ValueError as exc:
+                                await ws.send_json({"type": "error", "message": str(exc)})
+                                continue
+                            if len(audio_buffer) + len(chunk_bytes) > MAX_AUDIO_BUFFER_BYTES:
+                                audio_buffer.clear()
+                                await ws.send_json({
+                                    "type": "error",
+                                    "message": "Audio turn is too long. Please try a shorter command.",
+                                })
+                                continue
                             audio_buffer.extend(chunk_bytes)
 
                     elif msg_type == "commit":
@@ -609,7 +752,11 @@ async def _handle_pcm_stt_session(
                         audio_buffer.clear()
 
                     elif msg_type == "process_command":
-                        text = data.get("text", "")
+                        try:
+                            text = normalized_command_text(data.get("text", ""))
+                        except ValueError as exc:
+                            await ws.send_json({"type": "error", "message": str(exc)})
+                            continue
                         lang = data.get("language", current_language)
                         response = await execute_farmer_command(
                             text=text,
@@ -656,9 +803,10 @@ async def _handle_wispr_session(ws: WebSocket):
     try:
         config_msg = await ws.receive_text()
         config_data = json.loads(config_msg)
-        logger.info(f"Wispr session config: {config_data}")
 
         language = config_data.get("language", "auto")
+        resolved_session_id, _ = db.activate_session(config_data.get("session_id"))
+        db.init_db()
         wispr_language = language if language != "auto" else "en"
 
         api_key_encoded = WISPR_API_KEY
@@ -696,6 +844,7 @@ async def _handle_wispr_session(ws: WebSocket):
             "stt_label": "Wispr Flow (Cloud)",
             "wispr_configured": True,
             "key_status": "configured",
+            "session_id": resolved_session_id,
         })
 
         current_language = language
@@ -752,6 +901,11 @@ async def _handle_wispr_session(ws: WebSocket):
 
                             if msg_type == "audio":
                                 audio_b64 = data.get("audio", "")
+                                try:
+                                    decode_audio_chunk(audio_b64)
+                                except ValueError as exc:
+                                    await ws.send_json({"type": "error", "message": str(exc)})
+                                    continue
                                 position = data.get("position", 0)
                                 await wispr_ws.send(json.dumps({
                                     "type": "append",
@@ -765,7 +919,11 @@ async def _handle_wispr_session(ws: WebSocket):
                                     "total_packets": total,
                                 }))
                             elif msg_type == "process_command":
-                                text = data.get("text", "")
+                                try:
+                                    text = normalized_command_text(data.get("text", ""))
+                                except ValueError as exc:
+                                    await ws.send_json({"type": "error", "message": str(exc)})
+                                    continue
                                 lang = data.get("language", current_language)
                                 response = await execute_farmer_command(
                                     text=text,
@@ -810,12 +968,14 @@ async def _handle_wispr_session(ws: WebSocket):
 async def _handle_webspeech_fallback(ws: WebSocket):
     """Handle Web Speech API fallback mode and execute modular agricultural tools."""
     logger.info("Using Web Speech API fallback mode")
-    session_context = SessionContext()
-    session_context.hydrate_from_farm_memory()
 
     try:
         config_msg = await ws.receive_text()
-        logger.info(f"WebSpeech config: {config_msg}")
+        config_data = json.loads(config_msg)
+        resolved_session_id, _ = db.activate_session(config_data.get("session_id"))
+        db.init_db()
+        session_context = SessionContext()
+        session_context.hydrate_from_farm_memory()
 
         active_id, active_label, _ = resolve_stt_provider()
         gem_status = gemini_service.get_gemini_status()
@@ -831,6 +991,7 @@ async def _handle_webspeech_fallback(ws: WebSocket):
             "gemini_model": gem_status["model"],
             "key_status": "configured" if WISPR_API_KEY else "Key not set",
             "notice": "Wispr API key not set. Using Web Speech API fallback." if not WISPR_API_KEY else None,
+            "session_id": resolved_session_id,
         })
 
         while True:
@@ -839,7 +1000,11 @@ async def _handle_webspeech_fallback(ws: WebSocket):
             msg_type = data.get("type", "")
 
             if msg_type == "process_command":
-                text = data.get("text", "")
+                try:
+                    text = normalized_command_text(data.get("text", ""))
+                except ValueError as exc:
+                    await ws.send_json({"type": "error", "message": str(exc)})
+                    continue
                 language = data.get("language", "en")
                 response = await execute_farmer_command(
                     text=text,

@@ -52,8 +52,31 @@ function getSpeechSynthesisLang(lang) {
   }
 }
 
+const FARMER_SESSION_KEY = 'vivasayi_farmer_session_v1';
+
+function getOrCreateFarmerSessionId() {
+  let stored = null;
+  try {
+    stored = window.localStorage.getItem(FARMER_SESSION_KEY);
+  } catch (_) {
+    // Storage can be disabled by browser privacy settings; keep an in-memory ID.
+  }
+  if (/^[A-Za-z0-9_-]{16,64}$/.test(stored || '')) return stored;
+  const cryptoApi = window.crypto;
+  if (!cryptoApi?.getRandomValues) throw new Error('Secure browser session generation is unavailable.');
+  const id = cryptoApi.randomUUID
+    ? cryptoApi.randomUUID()
+    : Array.from(cryptoApi.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+  try {
+    window.localStorage.setItem(FARMER_SESSION_KEY, id);
+  } catch (_) {
+    // The ref retains the ID for the current page when persistence is blocked.
+  }
+  return id;
+}
+
 export function useVoiceLoop() {
-  const [state, setState] = useState('idle'); // idle | listening | thinking | speaking | error
+  const [state, setState] = useState('idle'); // idle | paused | listening | thinking | speaking | error
   const [partialTranscript, setPartialTranscript] = useState('');
   const [finalTranscript, setFinalTranscript] = useState('');
   const [assistantText, setAssistantText] = useState('');
@@ -87,11 +110,12 @@ export function useVoiceLoop() {
   const [geminiModel, setGeminiModel] = useState('gemini-3-flash-preview');
 
   const wsRef = useRef(null);
+  const sessionIdRef = useRef(getOrCreateFarmerSessionId());
   const stateRef = useRef(state);
   const langRef = useRef(currentLanguage);
   const filtersRef = useRef(viewFilters);
   const lastResponseRef = useRef('');
-  const modeRef = useRef('faster-whisper'); // 'faster-whisper' | 'wispr' | 'webspeech'
+  const modeRef = useRef('faster-whisper'); // 'faster-whisper' | 'gemini' | 'wispr' | 'webspeech'
   const webSpeechRecognitionRef = useRef(null);
   const resumeTimerRef = useRef(null);
   const announcedKeyNotSetRef = useRef(false);
@@ -119,7 +143,9 @@ export function useVoiceLoop() {
     if (f?.payment_status) params.set('payment_status', f.payment_status);
 
     try {
-      const resp = await fetch(`/api/dashboard?${params.toString()}`);
+      const resp = await fetch(`/api/dashboard?${params.toString()}`, {
+        headers: { 'X-Vivasayi-Session': sessionIdRef.current },
+      });
       if (resp.ok) {
         const payload = await resp.json();
         setDashboardSnapshot(payload);
@@ -211,16 +237,21 @@ export function useVoiceLoop() {
     if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current);
 
     setPartialTranscript('');
-    setState('listening');
+    setState('paused');
+    stateRef.current = 'paused';
 
     // Cooldown delay prevents mic from transcribing assistant's own voice
     resumeTimerRef.current = setTimeout(async () => {
-      if (stateRef.current === 'listening') {
+      if (stateRef.current === 'paused') {
         if (modeRef.current === 'webspeech') {
+          setState('listening');
+          stateRef.current = 'listening';
           startWebSpeech();
         } else {
           try {
             await recorderStart();
+            setState('listening');
+            stateRef.current = 'listening';
           } catch (err) {
             console.error('Failed to restart mic recording:', err);
             const msg =
@@ -471,6 +502,7 @@ export function useVoiceLoop() {
           JSON.stringify({
             type: 'session.config',
             language: langRef.current,
+            session_id: sessionIdRef.current,
           })
         );
       };
@@ -482,6 +514,14 @@ export function useVoiceLoop() {
 
           switch (data.type) {
             case 'session.ready': {
+              if (data.session_id && data.session_id !== sessionIdRef.current) {
+                sessionIdRef.current = data.session_id;
+                try {
+                  window.localStorage.setItem(FARMER_SESSION_KEY, data.session_id);
+                } catch (_) {
+                  // Continue with the in-memory session if storage is blocked.
+                }
+              }
               const activeMode = data.mode || data.active_stt || 'faster-whisper';
               modeRef.current = activeMode;
               setActiveStt(activeMode);
@@ -621,12 +661,17 @@ export function useVoiceLoop() {
         return;
       }
 
-      setState('listening');
+      setState('paused');
+      stateRef.current = 'paused';
 
       if (mode === 'webspeech') {
+        setState('listening');
+        stateRef.current = 'listening';
         startWebSpeech();
       } else {
         await recorderStart();
+        setState('listening');
+        stateRef.current = 'listening';
       }
     } catch (err) {
       console.error('Failed to start voice loop:', err);

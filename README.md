@@ -7,7 +7,6 @@ Vivasayi AI is an accessible, cream-and-forest-green agricultural intelligence d
 ## ⚡ 1-Command Zero-Config Startup
 
 - **🏆 Live Railway Cloud Deployment:** [`https://vivasayi-ai-production.up.railway.app`](https://vivasayi-ai-production.up.railway.app) — Gemini Flash NLU, persistent SQLite, 24/7 (sleeps when idle on free plan)
-- **Local Tunnel:** [`https://tutorials-diane-dogs-vocational.trycloudflare.com`](https://tutorials-diane-dogs-vocational.trycloudflare.com) *(only available when host Docker + cloudflared are running)*
 - **GitHub Repository:** [`https://github.com/joeldeva/vivasayi-ai`](https://github.com/joeldeva/vivasayi-ai)
 
 > **Recommended:** Use the Railway URL for demos — it's always accessible, no laptop required.
@@ -21,7 +20,7 @@ docker compose up --build
 - **Dashboard UI:** [`http://localhost:5173`](http://localhost:5173)
 - **Backend Health & Provider Status:** [`http://localhost:8000/health`](http://localhost:8000/health)
 - **Registered Tools Inspection:** [`http://localhost:8000/tools`](http://localhost:8000/tools)
-- **Dashboard Snapshot API:** [`http://localhost:5173/api/dashboard`](http://localhost:5173/api/dashboard)
+- **Dashboard Snapshot API:** `/api/dashboard` (private; the UI supplies its opaque farmer-session header)
 
 Optional environment variables are documented in [`.env.example`](.env.example). Missing API keys **never** crash the application; they report `"Key not set"` honestly on screen and by voice while all independent features continue operating.
 
@@ -33,8 +32,8 @@ Optional environment variables are documented in [`.env.example`](.env.example).
 |---|---|---|---|
 | **Speech-to-Text (STT)** | **Available** via local `faster-whisper` CPU (auto-discovers cached HuggingFace models first) | **Gemini Flash Audio (`STT_PROVIDER=gemini`)** via `GEMINI_API_KEY`, or **Wispr Flow Cloud STT** via `WISPR_API_KEY` | **Web Speech API** fallback when browser-supported; Mic permission denial is flagged explicitly (never masked as working) |
 | **Text-to-Speech (TTS)** | **Available** via Browser `SpeechSynthesis`; scans and reports native Tamil voices (e.g. Microsoft Valluvar / Google தமிழ்) | Native OS Tamil voice pack improves Tamil pronunciation | Transparently displays `"No Native Tamil Voice"` if OS lacks one |
-| **Intent & Parameter NLU** | **Available** via deterministic Bilingual `SemanticRuleExtractor` | **Google Gemini Flash (`gemini-2.5-flash`)** primary LLM via `GEMINI_API_KEY`, then **Ollama (`qwen3.5:4b`)** fallback | Deterministic rules execute directly if Gemini/Ollama are unavailable or rate-limited; LLM never computes money or invents facts |
-| **Persistent Farm Memory** | **Available** (SQLite `/app/data/vivasayi.db` in Docker volume `vivasayi_data`) | Auto-hydrates farmer location, plots, and acreage into new sessions | Unset profile fields remain `Not set` (`None`); never fabricated |
+| **Intent & Parameter NLU** | **Available** via deterministic bilingual `SemanticRuleExtractor` | **Google Gemini Flash (`gemini-3-flash-preview`)** primary LLM via `GEMINI_API_KEY`, then **Ollama (`qwen3.5:4b`)** fallback | Deterministic rules execute directly if Gemini/Ollama are unavailable or rate-limited; LLM never computes money or invents facts |
+| **Persistent Farm Memory** | **Available** (isolated SQLite files under `/app/data/sessions/` in `vivasayi_data`) | Auto-hydrates farmer location, plots, and acreage within the same opaque browser session | Unset profile fields remain `Not set`; the legacy `/app/data/vivasayi.db` is retained untouched |
 | **Voice Expense Bookkeeping** | **Available** (multi-expense extraction, two-step confirmation, undo, category charts) | Persists across container restarts via `vivasayi_data` | 100% offline SQLite ACID transactions + backend arithmetic |
 | **Sales & Revenue Tracking** | **Available** (partial payments, buyer balances, farm vs household isolation) | Full payment history via `vivasayi_data` | 100% offline SQLite storage & deterministic balances |
 | **Deterministic Profit Engine** | **Available** (crop-wise P&L, margin %, break-even price, cash flow, receivables) | Connects live/snapshot AGMARKNET rates for `[PROJECTION]` proceeds | Clearly flags missing recorded costs (`₹0` never replaced by guesses) |
@@ -42,6 +41,7 @@ Optional environment variables are documented in [`.env.example`](.env.example).
 | **Mandi Market Prices** | **Attributed Dated Snapshot** (`2026-11-28`, `"Key not set"` banner & speech notice) | **Live AGMARKNET API** (`data.gov.in`) when `DATA_GOV_API_KEY` is provided | Supports user-placed CSV/JSON snapshots in `backend/app/data/`; never fabricates live prices |
 | **Crop Advisory RAG (FTS5)** | **Available** (offline SQLite FTS5 BM25 over verified TNAU & Tamil Agri corpora) | Multi-turn voice slot-filling (crop, location, growth stage) | Refuses to guess dosages for unknown symptoms; refers farmer to Kisan Call Centre (`1800-180-1551`) |
 | **7-View Voice Dashboard** | **Available** (`Overview`, `Crop Advisory`, `Weather`, `Market`, `Expenses`, `Revenue`, `Profit`) | Auto-navigates view & updates filters/charts per tool result | Real DB & attributed datasets only |
+| **Farmer Session Isolation** | **Available** through a cryptographically random browser session ID | HTTP and WebSocket operations use the same isolated database file | Clearing browser storage starts a new farm; full cross-device identity requires future authentication |
 
 ---
 
@@ -102,7 +102,8 @@ WISPR/
 │   │   └── index.css
 │   ├── Dockerfile
 │   └── nginx.conf
-├── tests/                                   # 47 automated backend/Gemini/NLU/RAG/tool/E2E tests
+├── scripts/browser_qa.py                    # Chrome DevTools mobile/desktop smoke automation
+├── tests/                                   # 56 automated backend/Gemini/NLU/RAG/security/E2E tests
 ├── ARCHITECTURE.md                          # Detailed architecture & data flow documentation
 ├── DEMO_SCRIPT.md                           # Step-by-step Tamil/Tanglish/English walkthrough
 ├── DEPLOYMENT.md                            # Public deployment, cloud profile & ops documentation
@@ -118,7 +119,7 @@ WISPR/
 ## 🧪 Running Automated Tests
 
 ```bash
-# Backend + Gemini + NLU + Tool + RAG + Dashboard + E2E test suite (47 tests)
+# Backend + Gemini + NLU + Tool + RAG + security + Dashboard + E2E suite (56 tests)
 python -m unittest discover -s tests -v
 
 # Lightweight cloud Docker profile build & startup (no local Whisper/Ollama required)
@@ -126,13 +127,29 @@ docker compose -f compose.cloud.yaml up --build
 
 # Frontend production build verification
 cd frontend && npm run build
+
+# With Docker running: mobile UI, all tabs, microphone state, touch targets, JS errors
+python scripts/browser_qa.py
 ```
+
+## 🔐 Session data and legacy-volume compatibility
+
+Vivasayi AI creates one opaque ID in browser `localStorage` and sends it only to same-origin HTTP/WebSocket endpoints. Farmer databases are stored as `/app/data/sessions/<opaque-id>.db` inside `vivasayi_data`; IDs are validated before any path is constructed. Private dashboard, transaction, and interaction reads reject missing or malformed IDs.
+
+The prior single-farm database is **not moved or deleted**. It remains at `/app/data/vivasayi.db`. Before manually assigning legacy records to a browser session, stop the containers, back up the `vivasayi_data` volume, obtain the browser's `vivasayi_farmer_session_v1` value from DevTools, and copy—not move—the legacy database to `sessions/<that-id>.db`. Rollback is therefore non-destructive.
+
+## 📈 Enabling live AGMARKNET data
+
+1. Create/sign in to a free account at [data.gov.in](https://data.gov.in/).
+2. Open the [AGMARKNET daily mandi price dataset](https://data.gov.in/catalog/current-daily-price-various-commodities-various-markets-mandi) and obtain an API key from the platform dashboard.
+3. Set `DATA_GOV_API_KEY` in `.env` locally or as a Railway secret. Keep `DATA_GOV_RESOURCE_ID=9ef84268-d588-465a-a308-a864a43d0070` unless the official dataset changes.
+4. Restart and verify `/health` reports `data_gov_key_status: configured`; confirm the Market view labels results `LIVE API` with source and arrival date.
 
 ---
 
 ## 🙏 Dependency, Model & Dataset Attribution
 
-- **Cloud Primary LLM & Optional Audio STT:** Official [Google GenAI Python SDK (`google-genai`)](https://github.com/googleapis/python-genai) (`gemini-2.5-flash`) with graceful cooldown/fallback when `GEMINI_API_KEY` is unset or rate-limited.
+- **Cloud Primary LLM & Optional Audio STT:** Official [Google GenAI Python SDK (`google-genai`)](https://github.com/googleapis/python-genai): `gemini-3-flash-preview` for NLU/tool calling and `gemini-3.1-flash-lite-preview` for audio, with graceful cooldown/fallback.
 - **Local Speech Recognition:** [SYSTRAN/faster-whisper](https://github.com/SYSTRAN/faster-whisper) (CTranslate2 inference on Whisper models; auto-discovers cached local HuggingFace `Systran/faster-whisper-*` snapshots). Optional cloud streaming via Wispr Flow API.
 - **Voice Activity Detection:** Energy-based PCM VAD pattern inspired by [RasaHQ/rasa-voice-interface](https://github.com/RasaHQ/rasa-voice-interface).
 - **Local NLU LLM (Optional):** [Ollama](https://ollama.com/) (`qwen3.5:4b`) with deterministic rule fallback (`SemanticRuleExtractor`).

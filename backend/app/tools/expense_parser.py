@@ -44,13 +44,13 @@ CATEGORY_LABELS_TA: Dict[str, str] = {
 }
 
 CROP_KEYWORDS: List[Tuple[List[str], str]] = [
-    (["நெல்", "அரிசி", "paddy", "rice"], "paddy"),
-    (["தக்காளி", "tomato"], "tomato"),
-    (["வெங்காயம்", "சின்ன வெங்காயம்", "onion", "shallot"], "onion"),
-    (["மஞ்சள்", "turmeric"], "turmeric"),
-    (["கரும்பு", "sugarcane"], "sugarcane"),
-    (["பருத்தி", "cotton"], "cotton"),
-    (["வாழை", "banana"], "banana"),
+    (["நெல்", "அரிசி", "paddy", "rice", "nel", "nellu", "nello", "nella", "arisi"], "paddy"),
+    (["தக்காளி", "tomato", "thakkali", "takkali"], "tomato"),
+    (["வெங்காயம்", "சின்ன வெங்காயம்", "onion", "shallot", "vengayam"], "onion"),
+    (["மஞ்சள்", "turmeric", "manjal"], "turmeric"),
+    (["கரும்பு", "sugarcane", "karumbu"], "sugarcane"),
+    (["பருத்தி", "cotton", "paruthi"], "cotton"),
+    (["வாழை", "banana", "vazhai", "valai"], "banana"),
     (["நிலக்கடலை", "வேர்க்கடலை", "groundnut", "peanut"], "groundnut"),
     (["மக்காச்சோளம்", "maize", "corn"], "maize"),
     (["கத்திரிக்காய்", "brinjal", "eggplant"], "brinjal"),

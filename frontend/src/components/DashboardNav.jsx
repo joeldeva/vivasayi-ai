@@ -24,6 +24,7 @@ export default function DashboardNav({
   onSelectView,
   onChangeFilter,
   onClearFilters,
+  language = 'en',
 }) {
   const activeDateRange = filters.date_range || '30d';
   const hasExtraFilters = Boolean(filters.crop || filters.district || filters.category || filters.payment_status);
@@ -49,17 +50,14 @@ export default function DashboardNav({
               <span className="text-xl sm:text-2xl leading-none shrink-0" aria-hidden="true">{tab.icon}</span>
               <div className="min-w-0">
                 <div className="text-xs sm:text-sm font-bold leading-tight truncate">
-                  {tab.labelTa}
-                </div>
-                <div className="text-xs font-semibold opacity-90 truncate">
-                  {tab.labelEn}
+                  {language === 'ta' ? tab.labelTa : tab.labelEn}
                 </div>
                 <div
                   className={`text-[11px] mt-0.5 truncate ${
                     isActive ? 'text-agri-green-200' : 'text-agri-green-700/80'
                   }`}
                 >
-                  {tab.voiceHint}
+                  {language === 'ta' ? 'குரலில் திறக்கலாம்' : tab.voiceHint}
                 </div>
               </div>
             </button>
@@ -71,7 +69,7 @@ export default function DashboardNav({
       <div className="bg-agri-cream-100 border-2 border-agri-green-800/15 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs sm:text-sm font-bold uppercase tracking-wider text-agri-green-900 mr-1">
-            📅 காலம் / Range:
+            📅 {language === 'ta' ? 'காலம்' : 'Range'}:
           </span>
           {DATE_RANGES.map((dr) => {
             const selected = activeDateRange === dr.key;
@@ -80,13 +78,13 @@ export default function DashboardNav({
                 key={dr.key}
                 type="button"
                 onClick={() => onChangeFilter?.({ date_range: dr.key })}
-                className={`px-3 py-1.5 rounded-xl text-xs sm:text-sm font-bold border transition-colors ${
+                className={`min-h-11 px-3 py-1.5 rounded-xl text-xs sm:text-sm font-bold border transition-colors ${
                   selected
                     ? 'bg-agri-green-800 text-agri-cream-50 border-agri-green-900'
                     : 'bg-white text-agri-green-900 border-agri-green-700/25 hover:bg-agri-green-50'
                 }`}
               >
-                {dr.labelTa} • {dr.labelEn}
+                {language === 'ta' ? dr.labelTa : dr.labelEn}
               </button>
             );
           })}
@@ -96,7 +94,7 @@ export default function DashboardNav({
         <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm">
           {filters.crop && (
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-agri-green-800 text-agri-cream-50 font-bold">
-              🌾 பயிர் / Crop: {filters.crop}
+              🌾 {language === 'ta' ? 'பயிர்' : 'Crop'}: {filters.crop}
             </span>
           )}
           {filters.district && (
@@ -111,7 +109,7 @@ export default function DashboardNav({
           )}
           {filters.payment_status === 'unpaid_or_partial' && (
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-700 text-agri-cream-50 font-bold">
-              ⏳ பாக்கி மட்டும் / Unpaid Only
+              ⏳ {language === 'ta' ? 'பாக்கி மட்டும்' : 'Unpaid only'}
             </span>
           )}
           {hasExtraFilters && (
@@ -120,11 +118,13 @@ export default function DashboardNav({
               onClick={() => onClearFilters?.()}
               className="px-3 py-1 rounded-full bg-red-100 text-red-900 border border-red-300 font-bold hover:bg-red-200"
             >
-              ✕ Clear
+              ✕ {language === 'ta' ? 'நீக்கு' : 'Clear'}
             </button>
           )}
           <span className="text-xs text-agri-green-800/80 font-medium">
-            🗣️ "Last 7 days" / "Filter by paddy" / "Clear filters"
+            🗣️ {language === 'ta'
+              ? '“கடந்த 7 நாட்கள்” / “நெல் மட்டும்” / “வடிகட்டி நீக்கு”'
+              : '“Last 7 days” / “Filter by paddy” / “Clear filters”'}
           </span>
         </div>
       </div>

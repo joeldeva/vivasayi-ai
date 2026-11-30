@@ -8,7 +8,7 @@
 | **HTTPS App URL** | `https://vivasayi-ai-production.up.railway.app` |
 | **WebSocket Endpoint** | `wss://vivasayi-ai-production.up.railway.app/ws/speech` |
 | **Health API** | `https://vivasayi-ai-production.up.railway.app/api/health` |
-| **Dashboard API** | `https://vivasayi-ai-production.up.railway.app/api/dashboard` |
+| **Dashboard API** | `https://vivasayi-ai-production.up.railway.app/api/dashboard` (`X-Vivasayi-Session` required) |
 | **LLM** | Gemini Flash (`gemini-3-flash-preview`) |
 | **STT** | Gemini Audio (`gemini-3.1-flash-lite-preview`) → Web Speech fallback |
 | **Cost** | **$0/month** (Railway Free plan, sleeps when idle) |
@@ -17,14 +17,6 @@
 
 > [!IMPORTANT]
 > **Railway Free Plan Sleep Mode:** The service sleeps after ~5 minutes of inactivity. The first request after idle wakes it in ~2–5 seconds. This is expected behaviour on the free tier.
-
-### Secondary — Docker Compose + Cloudflare Tunnel (Local)
-- **URL:** `https://tutorials-diane-dogs-vocational.trycloudflare.com` *(changes on cloudflared restart)*
-- **Requires:** Docker Desktop running + cloudflared daemon on the host machine
-- **LLM:** Gemini Flash primary → Ollama (`qwen3.5:4b`) → SemanticRuleExtractor fallback
-- **STT:** Faster-Whisper (local, offline) → Gemini Audio → Web Speech
-
----
 
 ## 2. Railway Cloud Architecture
 
@@ -40,7 +32,8 @@ Single Container: vivasayi-ai (Dockerfile.railway)
   │     ├── FastAPI + Uvicorn (port $PORT, single worker)
   │     ├── Gemini Flash NLU (gemini-3-flash-preview via google-genai SDK)
   │     ├── Gemini Audio STT (gemini-3.1-flash-lite-preview) → Web Speech fallback
-  │     ├── SQLite 3 + FTS5 at /app/data/vivasayi.db (Railway volume)
+  │     ├── Isolated SQLite farmer DBs at /app/data/sessions/<opaque-id>.db
+  │     ├── Preserved legacy/FTS database at /app/data/vivasayi.db
   │     ├── All 27 backend tools (weather, market, RAG, expenses, revenue, profit...)
   │     └── TNAU RAG corpus (12 records, FTS5 indexed on startup)
   └── Static SPA served by FastAPI StaticFiles from /app/static/
@@ -68,7 +61,8 @@ Railway Volume: vivasayi-data (500 MB) → /app/data (persistent across deploys)
 | `GEMINI_MODEL` | `gemini-3-flash-preview` | NLU + function calling |
 | `GEMINI_STT_MODEL` | `gemini-3.1-flash-lite-preview` | Audio transcription |
 | `STT_PROVIDER` | `gemini` | Disables Faster-Whisper (not installed in cloud image) |
-| `DATABASE_PATH` | `/app/data/vivasayi.db` | Mounted on Railway volume |
+| `DATABASE_PATH` | `/app/data/vivasayi.db` | Legacy/FTS base path; isolated farmer DBs are created in sibling `sessions/` |
+| `DATA_GOV_API_KEY` | `****` | data.gov.in secret; live AGMARKNET when valid |
 | `STATIC_DIR` | `/app/static` | React SPA build output |
 | `HOST` | `0.0.0.0` | Bind all interfaces |
 | `PORT` | `8000` | (Railway overrides with `$PORT`) |
@@ -137,7 +131,8 @@ vivasayi-frontend (Nginx Alpine :80 → host 5173)
 vivasayi-backend (FastAPI + Uvicorn :8000)
   ├── Faster-Whisper CPU STT (tiny, int8, cpu_threads≤4)  OR  Gemini Audio STT
   ├── Gemini Flash NLU (gemini-3-flash-preview) → Ollama (qwen3.5:4b) → SemanticRuleExtractor
-  ├── SQLite 3 + FTS5 at /app/data/vivasayi.db (Docker volume vivasayi_data)
+  ├── SQLite 3 farmer DBs at /app/data/sessions/<opaque-id>.db (volume `vivasayi_data`)
+  ├── Preserved legacy/FTS DB at /app/data/vivasayi.db
   ├── Open-Meteo Live Weather (30 min cache)
   └── AGMARKNET snapshot + data.gov.in (dated when API key omitted)
 ```
@@ -151,9 +146,12 @@ vivasayi-backend (FastAPI + Uvicorn :8000)
 | Zero-config startup | All env vars have safe defaults; missing keys never crash the app |
 | Security headers | `nosniff`, `Permissions-Policy: microphone=(self)`, `Referrer-Policy` |
 | CORS lockdown | Explicit allow-list + regex; evil origins blocked (`ACAO: None`) |
+| WebSocket origin policy | Browser handshakes use the same origin allow-list; hostile origins close with policy violation/403 |
 | API key safety | Server-side only; never logged, never exposed to frontend |
-| DB persistence | Docker volume `vivasayi_data` / Railway volume `vivasayi-data` at `/app/data` |
+| DB persistence and isolation | Opaque 128-bit browser session; one DB file per farmer; legacy DB retained; volume mounted at `/app/data` |
 | Input validation | Pydantic schemas on all API endpoints; SQL parameterized queries |
+| Resource limits | 64 KiB audio chunks, 960 kB turns, 2,000-character commands, strict base64 decoding |
+| Financial safety | Writes, edits, payments, and deletes require explicit spoken confirmation; duplicate fingerprints prevent replays |
 | Rate limit protection | 30s cooldown on Gemini 429; 60s on auth errors; async timeouts |
 | Restart policy | `ON_FAILURE (5 retries)` on Railway; `restart: unless-stopped` in compose |
 | Healthcheck | `/health` → `200 OK` with provider status; Docker + Railway probe |
@@ -178,7 +176,8 @@ Tested against `https://vivasayi-ai-production.up.railway.app` (2026-11-30):
 | `gemini_model: gemini-3-flash-preview` | ✅ |
 | `active_llm_model: Gemini (gemini-3-flash-preview)` | ✅ |
 | `registered_tools_count: 27` | ✅ |
-| `GET /api/dashboard` → 200 OK | ✅ |
+| `GET /api/dashboard` without session → 400 | ✅ |
+| `GET /api/dashboard` with valid session → 200 | ✅ |
 
 ### WebSocket & NLU (All 8 flows)
 
@@ -214,10 +213,12 @@ Tested against `https://vivasayi-ai-production.up.railway.app` (2026-11-30):
 | Railway sleep mode | Free plan sleeps after ~5 min idle; first request wakes in 2–5s |
 | Gemini API quota | Shared `gemini-3-flash-preview` free tier; 429 triggers 30s fallback |
 | Gemini STT model | `gemini-3.1-flash-lite-preview` (confirmed working); browser Web Speech is the fallback |
-| Market prices | Live data requires `DATA_GOV_API_KEY`; dated snapshot used when key absent |
+| Market prices | Railway currently has `DATA_GOV_API_KEY`; zero-key/local mode uses the attributed dated snapshot |
 | Wispr Flow | Requires `WISPR_API_KEY`; gracefully shows "Key not set" |
 | Ollama / local LLM | Not available in Railway cloud image (zero disk space for model weights) |
-| Faster-Whisper | Not installed in `requirements-cloud.txt`; Web Speech is the cloud STT fallback |
+| Faster-Whisper | Not installed in `requirements-cloud.txt`; Web Speech is the final cloud STT fallback |
+| Anonymous identity | Sessions are isolated bearer IDs stored in browser localStorage; clearing storage starts a new farm. Cross-device recovery needs future authentication. |
+| Deep localization | Top-level navigation/status follows the selected language; some detailed cards retain bilingual labels. |
 
 ---
 
@@ -229,7 +230,7 @@ Tested against `https://vivasayi-ai-production.up.railway.app` (2026-11-30):
 4. Tap the **Voice Orb** once to activate continuous hands-free mode.
 5. Follow [`DEMO_SCRIPT.md`](DEMO_SCRIPT.md) entirely by voice:
    - Set farm profile and plots
-   - Ask weather, check market prices (shows "Key not set" for live API)
+   - Ask weather and check live market prices (or the honest dated-data badge if the key is unavailable)
    - Log Tanglish expenses with Tamil confirmation ("சரி")
    - Inspect Profit & Loss, break-even analysis
    - Switch dashboard views by voice
@@ -251,3 +252,19 @@ Tested against `https://vivasayi-ai-production.up.railway.app` (2026-11-30):
 | `gemini-3.8-flash` | (intermittent) | ⚠️ 503 |
 
 Both model names are configurable via `GEMINI_MODEL` and `GEMINI_STT_MODEL` env vars without code changes.
+
+---
+
+## 11. Session-storage migration and rollback
+
+This release uses an expand-only migration: it creates `/app/data/sessions/` and new per-session SQLite files. It does **not** alter, move, or delete `/app/data/vivasayi.db`, so old data and the RAG index remain recoverable.
+
+Forward assignment of a legacy single-farm database:
+
+1. Stop the application and back up the Railway/Docker volume.
+2. In the farmer's browser DevTools, read localStorage key `vivasayi_farmer_session_v1`.
+3. Validate that it contains only letters, numbers, `_`, or `-` and is 16–64 characters.
+4. Copy `/app/data/vivasayi.db` to `/app/data/sessions/<validated-id>.db`. Do not move the original.
+5. Restart and compare profile, expense, revenue, and profit totals before accepting the migration.
+
+Rollback: stop the new deployment and redeploy the prior commit. The untouched legacy database remains at its original path. Session files can be retained for a later retry; no destructive contraction is required.

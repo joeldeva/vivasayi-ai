@@ -5,7 +5,7 @@ import logging
 from datetime import datetime, timedelta
 from typing import Dict, Any, Optional, List, Tuple
 import httpx
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .tools.registry import registry, ToolExecutionResult
 from .tools.expense_parser import (
@@ -126,6 +126,7 @@ class IntentExtractionResult(BaseModel):
     confidence: float = 1.0
     provider: str = "rule_engine"  # "ollama" or "rule_engine"
     raw_response: Optional[str] = None
+    tool_calls: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 # -- Number words in Tamil to digits --
@@ -595,7 +596,8 @@ class SemanticRuleExtractor:
         has_write_or_direct_action = has_any([
             "வாங்கினேன்", "செலவு செய்தேன்", "செலவாச்சு", "கொடுத்தேன்", "விற்றேன்", "வித்தேன்",
             "spent", "bought", "paid", "sold", "நினைவில்", "remember", "delete", "நீக்கு", "அழி",
-            "உரம்", "fertilizer", "மழை", "rain", "பூச்சி", "pest", "நோய்", "disease",
+            "உரம்", "fertilizer", "மழை", "rain", "வானிலை", "weather", "forecast",
+            "பூச்சி", "pest", "நோய்", "disease",
         ])
 
         if matched_nav_view or is_clear_filter or ((explicit_date_range or is_explicit_filter) and not has_write_or_direct_action):
@@ -1174,6 +1176,48 @@ async def extract_intent_with_llm(
     # 1. Quick check for pending confirmations, clarifications, or deterministic bookkeeping/memory/nav matches
     # Multi-expense extraction, corrections, deletes, undo & ledger queries must NEVER rely on LLM arithmetic!
     rule_res = SemanticRuleExtractor.parse(text, context)
+
+    # Explicit sequencing works even with no cloud key. Split only strong
+    # sequencing phrases (never plain "and", which is used inside batch
+    # expenses) and execute a small allow-list of read-only tools.
+    clauses = [
+        c.strip(" ,.;")
+        for c in re.split(
+            r"\b(?:and then|then also|after that|also show|also tell me)\b|(?:அப்புறம்|அதற்குப் பிறகு|மேலும் காட்டு)",
+            text,
+            flags=re.I,
+        )
+        if c.strip(" ,.;")
+    ]
+    safe_multi_tools = {
+        "get_weather", "get_market_prices", "get_crop_advisory", "get_crop_info",
+        "calculate_fertilizer", "calculate_yield_estimate", "calculate_water_requirement",
+        "query_expenses", "query_sales_revenue", "query_household_finances",
+        "get_financial_summary", "analyze_farm_profit", "get_farm_memory",
+        "get_farm_activities", "navigate_dashboard",
+    }
+    if 1 < len(clauses) <= 3 and not (
+        context.pending_action
+        or context.pending_location_confirmation
+        or context.pending_advisory_slot
+        or context.pending_expense_clarification
+    ):
+        calls = []
+        for clause in clauses:
+            clause_context = context.model_copy(deep=True)
+            parsed = SemanticRuleExtractor.parse(clause, clause_context)
+            if not parsed.tool_name or parsed.tool_name not in safe_multi_tools:
+                calls = []
+                break
+            calls.append({"tool_name": parsed.tool_name, "arguments": parsed.arguments})
+        if len(calls) > 1:
+            return IntentExtractionResult(
+                intent="multi_intent",
+                tool_name=calls[0]["tool_name"],
+                arguments=calls[0]["arguments"],
+                tool_calls=calls,
+                provider="rule_engine_multi",
+            )
     if (
         context.pending_action
         or context.pending_location_confirmation
@@ -1222,9 +1266,10 @@ async def extract_intent_with_llm(
             if registry.get_tool(tool_name):
                 logger.info(f"Gemini recognized tool: {tool_name} with args: {gemini_res.get('arguments')}")
                 return IntentExtractionResult(
-                    intent=tool_name,
+                    intent=gemini_res.get("intent", tool_name),
                     tool_name=tool_name,
                     arguments=gemini_res.get("arguments", {}),
+                    tool_calls=gemini_res.get("tool_calls", []),
                     provider=gemini_res.get("provider", f"Gemini ({get_gemini_model()})"),
                     raw_response=gemini_res.get("raw_response"),
                 )

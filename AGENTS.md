@@ -32,6 +32,8 @@ All agents and developers must strictly adhere to these requirements across all 
 11. **Clear Demo Identification:** Never replace real integrations with fake responses without clearly identifying demo mode (`[DEMO] ...`).
 12. **Preserve Working Features:** Always preserve existing working features when implementing new ones.
 13. **Mandatory Verification Gate:** Before completing any feature, run `docker compose up --build` without a `.env` file and verify that the main application screen loads successfully.
+14. **Farmer Data Isolation:** All private HTTP and WebSocket database operations must run inside the same validated opaque farmer-session boundary. Never fall back to a shared database when a private endpoint omits or supplies an invalid session ID.
+15. **Non-Destructive Persistence Migration:** Preserve `/app/data/vivasayi.db` as the legacy database. New isolated farmer databases belong under `/app/data/sessions/`; any legacy assignment requires a backup and copy operation, never an implicit move or deletion.
 
 ---
 

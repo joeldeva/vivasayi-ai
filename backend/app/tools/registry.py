@@ -214,11 +214,12 @@ class ToolRegistry:
 
             validated_args[param.name] = val
 
-        # 2. Confirmation Gate for Financial Writes
+        # 2. Confirmation Gate for Financial Writes, Corrections, and Deletions
         if tool.requires_confirmation and not confirmed:
             logger.info(f"Tool '{tool_name}' requires confirmation before execution.")
-            # Build spoken confirmation summary based on tool arguments
-            amount = validated_args.get("amount", 0)
+            # Build a short action-specific summary. No mutation can occur until
+            # the farmer explicitly confirms the pending action.
+            amount = validated_args.get("amount") or validated_args.get("payment_amount") or 0
             tx_type = validated_args.get("tx_type", "expense")
             crop = validated_args.get("crop", "")
             quantity = validated_args.get("quantity", "")
@@ -228,8 +229,20 @@ class ToolRegistry:
             crop_str = f" ({crop})" if crop else ""
             qty_str = f" {quantity}" if quantity else ""
 
-            summary_ta = f"உறுதிப்படுத்தல்: ₹{int(amount):,}{qty_str}{crop_str} {type_ta} என பதிவு செய்யட்டுமா? 'ஆம்' அல்லது 'வேண்டாம்' என்று சொல்லுங்கள்."
-            summary_en = f"Confirming: Record {type_en} of ₹{int(amount):,}{qty_str}{crop_str}. Shall I save this? Say 'yes' or 'cancel'."
+            if tool_name in ("correct_expense", "correct_sale"):
+                target = validated_args.get("item_match") or validated_args.get("buyer_match") or validated_args.get("crop_match") or "the latest matching record"
+                summary_ta = f"{target} பதிவை திருத்தவா? உறுதிப்படுத்த 'ஆம்' அல்லது ரத்து செய்ய 'வேண்டாம்' என்று சொல்லுங்கள்."
+                summary_en = f"Shall I correct {target}? Say 'yes' to confirm or 'cancel'."
+            elif tool_name == "delete_expense":
+                target = validated_args.get("item_match") or validated_args.get("expense_id") or "the latest expense"
+                summary_ta = f"{target} செலவுப் பதிவை நீக்கவா? 'ஆம்' அல்லது 'வேண்டாம்' என்று சொல்லுங்கள்."
+                summary_en = f"Shall I delete {target}? Say 'yes' to confirm or 'cancel'."
+            elif tool_name == "record_sale_payment":
+                summary_ta = f"₹{int(amount):,} விற்பனைப் பணத்தை பதிவு செய்யவா? 'ஆம்' அல்லது 'வேண்டாம்' என்று சொல்லுங்கள்."
+                summary_en = f"Shall I record the sale payment of ₹{int(amount):,}? Say 'yes' or 'cancel'."
+            else:
+                summary_ta = f"உறுதிப்படுத்தல்: ₹{int(amount):,}{qty_str}{crop_str} {type_ta} என பதிவு செய்யட்டுமா? 'ஆம்' அல்லது 'வேண்டாம்' என்று சொல்லுங்கள்."
+                summary_en = f"Confirming: Record {type_en} of ₹{int(amount):,}{qty_str}{crop_str}. Shall I save this? Say 'yes' or 'cancel'."
 
             return ToolExecutionResult(
                 tool_name=tool_name,
@@ -246,7 +259,7 @@ class ToolRegistry:
                 },
                 ui_card={
                     "type": "confirmation_request",
-                    "title": "விற்பனை/செலவு உறுதிப்படுத்தல் (Confirm Transaction)",
+                    "title": "செயலை உறுதிப்படுத்தவும் (Confirm Action)",
                     "badge": "CONFIRMATION REQUIRED",
                     "data": {
                         "type": tx_type,
@@ -254,6 +267,7 @@ class ToolRegistry:
                         "crop": crop,
                         "quantity": quantity,
                         "notes": validated_args.get("notes", ""),
+                        "tool_name": tool_name,
                     },
                 },
             )

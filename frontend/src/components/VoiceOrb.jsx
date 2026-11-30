@@ -8,6 +8,13 @@ const STATE_STYLES = {
     icon: '🎙️',
     rings: false,
   },
+  paused: {
+    bg: 'bg-slate-600 border-slate-300/70',
+    glow: 'shadow-lg shadow-slate-500/30',
+    animation: '',
+    icon: '⏸️',
+    rings: false,
+  },
   listening: {
     bg: 'bg-emerald-500 border-agri-cream-100/70',
     glow: 'shadow-2xl shadow-emerald-400/50',

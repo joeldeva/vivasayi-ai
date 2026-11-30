@@ -174,7 +174,14 @@ class TestVoiceExpenseBookkeeping(unittest.TestCase):
             # 3. Spoken correction ("டீசல் செலவை 950 ரூபாயாக மாற்று")
             nlu_edit = SemanticRuleExtractor.parse("டீசல் செலவை 950 ரூபாயாக மாற்று", ctx)
             self.assertEqual(nlu_edit.tool_name, "correct_expense")
-            res_edit = await registry.execute(nlu_edit.tool_name, nlu_edit.arguments, language="ta")
+            edit_req = await registry.execute(nlu_edit.tool_name, nlu_edit.arguments, language="ta")
+            self.assertEqual(edit_req.status, "needs_confirmation")
+            res_edit = await registry.execute(
+                edit_req.pending_action["tool_name"],
+                edit_req.pending_action["arguments"],
+                confirmed=True,
+                language="ta",
+            )
             self.assertEqual(res_edit.ui_card["badge"], "CORRECTED")
             self.assertEqual(res_edit.ui_card["data"]["total_amount"], 4650.0)
 
@@ -188,7 +195,14 @@ class TestVoiceExpenseBookkeeping(unittest.TestCase):
             # 5. Spoken deletion ("டீசல் பதிவை நீக்கு") -> total drops by 800 to 3700.0
             nlu_del = SemanticRuleExtractor.parse("டீசல் பதிவை நீக்கு", ctx)
             self.assertEqual(nlu_del.tool_name, "delete_expense")
-            res_del = await registry.execute(nlu_del.tool_name, nlu_del.arguments, language="ta")
+            del_req = await registry.execute(nlu_del.tool_name, nlu_del.arguments, language="ta")
+            self.assertEqual(del_req.status, "needs_confirmation")
+            res_del = await registry.execute(
+                del_req.pending_action["tool_name"],
+                del_req.pending_action["arguments"],
+                confirmed=True,
+                language="ta",
+            )
             self.assertEqual(res_del.ui_card["badge"], "DELETED (UNDO READY)")
             self.assertEqual(res_del.ui_card["data"]["total_amount"], 3700.0)
             self.assertEqual(res_del.ui_card["data"]["record_count"], 2)

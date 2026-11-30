@@ -14,7 +14,7 @@ export default function LanguageBadge({ languages = [], currentLanguage = 'auto'
     <div className="relative inline-block">
       <button
         onClick={() => setIsOpen(!isOpen)}
-        className="text-sm font-semibold bg-agri-green-950/60 text-agri-cream-100 px-4 py-2 rounded-full border border-agri-cream-200/30 hover:bg-agri-green-950/80 transition-colors"
+        className="min-h-11 text-sm font-semibold bg-agri-green-950/60 text-agri-cream-100 px-4 py-2 rounded-full border border-agri-cream-200/30 hover:bg-agri-green-950/80 transition-colors"
       >
         🌐 {current.label}
       </button>

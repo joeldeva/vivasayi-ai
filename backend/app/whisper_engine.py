@@ -11,6 +11,13 @@ except ImportError:
 
 logger = logging.getLogger("vivasayi.whisper")
 
+DEFAULT_AGRICULTURAL_PROMPT = (
+    "Tamil Nadu agriculture. Thanjavur, Tanjore, Madurai, Coimbatore, Erode, "
+    "Salem, Tiruchirappalli, Dindigul, Pollachi, Oddanchatram, Attur. "
+    "Paddy, rice, tomato, banana, sugarcane, cotton, groundnut, turmeric, onion. "
+    "Urea, DAP, MOP, fertilizer, pesticide, irrigation, mandi, quintal, rupees."
+)
+
 _model_instance = None
 _model_info: Dict[str, Any] = {
     "available": False,
@@ -181,6 +188,8 @@ def transcribe_pcm(
             audio_np,
             language=whisper_lang,
             beam_size=5,
+            initial_prompt=os.getenv("WHISPER_INITIAL_PROMPT", DEFAULT_AGRICULTURAL_PROMPT),
+            condition_on_previous_text=False,
             vad_filter=True,  # Built-in Silero VAD
             vad_parameters=dict(min_silence_duration_ms=800),
         )

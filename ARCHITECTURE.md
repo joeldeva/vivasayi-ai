@@ -59,7 +59,7 @@
 
 ## 3. SQLite Schema & Docker Volume Persistence
 
-All persistent state lives in `/app/data/vivasayi.db`, mounted cleanly to the Docker volume `vivasayi_data`:
+Private farmer state lives in isolated `/app/data/sessions/<opaque-id>.db` files, mounted through the Docker volume `vivasayi_data`. The browser stores a cryptographically random session ID and supplies it to both private HTTP reads and the speech WebSocket. The preserved `/app/data/vivasayi.db` remains the legacy/FTS base database:
 
 - **`farmer_profile` & `farm_plots`**: Persistent farmer preferences, location, district, preferred language, seasonal budget, plots, acreage, crops, and sowing dates.
 - **`financial_transactions` & `bookkeeping_undo_log`**: Farm/household scoped expenses with SHA-256 deduplication hash (`dedup_hash`), soft deletion (`is_deleted`), and reversible edit/delete undo stack.

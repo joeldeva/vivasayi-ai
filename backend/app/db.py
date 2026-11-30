@@ -4,6 +4,9 @@ import uuid
 import hashlib
 import sqlite3
 import logging
+import re
+from contextlib import contextmanager
+from contextvars import ContextVar, Token
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from typing import Optional, Dict, Any, List
@@ -15,13 +18,57 @@ DEFAULT_DATA_DIR = Path(os.getenv("DATA_DIR", "/app/data" if os.path.exists("/ap
 DEFAULT_DB_PATH = DEFAULT_DATA_DIR / "vivasayi.db"
 
 DB_PATH = Path(os.getenv("DATABASE_PATH", str(DEFAULT_DB_PATH)))
+_ACTIVE_DB_PATH: ContextVar[Optional[Path]] = ContextVar("vivasayi_active_db_path", default=None)
+_SESSION_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
+
+
+def validate_session_id(session_id: Optional[str]) -> str:
+    """Validate the opaque browser-session identifier used as a data boundary."""
+    value = str(session_id or "").strip()
+    if not _SESSION_ID_PATTERN.fullmatch(value):
+        raise ValueError("A valid farmer session is required")
+    return value
+
+
+def get_db_path() -> Path:
+    """Return the task-local farmer database, or the preserved legacy database."""
+    return _ACTIVE_DB_PATH.get() or DB_PATH
+
+
+def activate_session(session_id: Optional[str] = None) -> tuple[str, Token]:
+    """Select an isolated SQLite file for one browser/voice session.
+
+    Missing IDs are assigned a cryptographically random value for compatible
+    non-browser clients. Browser clients persist their ID and reuse it for HTTP
+    dashboard reads and the speech WebSocket.
+    """
+    resolved = validate_session_id(session_id) if session_id else uuid.uuid4().hex
+    session_dir = DB_PATH.parent / "sessions"
+    session_path = session_dir / f"{resolved}.db"
+    return resolved, _ACTIVE_DB_PATH.set(session_path)
+
+
+def reset_session(token: Token) -> None:
+    _ACTIVE_DB_PATH.reset(token)
+
+
+@contextmanager
+def session_scope(session_id: str):
+    """Activate and initialize an isolated farmer database for one HTTP request."""
+    resolved, token = activate_session(validate_session_id(session_id))
+    try:
+        init_db()
+        yield resolved
+    finally:
+        reset_session(token)
 
 
 def init_db():
     """Initialize the SQLite database schema and ensure data directory exists."""
+    db_path = get_db_path()
     try:
-        DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-        with sqlite3.connect(DB_PATH, timeout=15.0) as conn:
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(db_path, timeout=15.0) as conn:
             cursor = conn.cursor()
             cursor.execute("PRAGMA journal_mode=WAL")
             cursor.execute("PRAGMA synchronous=NORMAL")
@@ -186,15 +233,15 @@ def init_db():
                 )
             """)
             conn.commit()
-        logger.info(f"Database initialized successfully at {DB_PATH}")
+        logger.info("Database initialized successfully")
     except Exception as e:
-        logger.error(f"Failed to initialize database at {DB_PATH}: {e}")
+        logger.error(f"Failed to initialize database: {e}")
 
 
 def log_interaction(speaker: str, text: str, language: str = "en", is_demo: bool = False):
     """Persist a spoken interaction to the database volume."""
     try:
-        with sqlite3.connect(DB_PATH, timeout=15.0) as conn:
+        with sqlite3.connect(get_db_path(), timeout=15.0) as conn:
             cursor = conn.cursor()
             cursor.execute("PRAGMA journal_mode=WAL")
             cursor.execute("PRAGMA synchronous=NORMAL")
@@ -213,7 +260,7 @@ def log_interaction(speaker: str, text: str, language: str = "en", is_demo: bool
 def get_recent_interactions(limit: int = 20):
     """Retrieve recent interactions from persistent storage."""
     try:
-        with sqlite3.connect(DB_PATH) as conn:
+        with sqlite3.connect(get_db_path()) as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
             cursor.execute(
@@ -272,7 +319,7 @@ def record_transaction(
         scope = (ledger_scope or "farm").lower()
         dedup_hash = _compute_dedup_hash(tx_date, f"{scope}:{tx_type}", item_name, float(amount), category, crop)
 
-        with sqlite3.connect(DB_PATH) as conn:
+        with sqlite3.connect(get_db_path()) as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
             cursor.execute(
@@ -327,7 +374,7 @@ def record_expenses_batch(entries: List[Dict[str, Any]], ledger_scope: str = "fa
     duplicates: List[Dict[str, Any]] = []
     seen_hashes = set()
 
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(get_db_path())
     conn.row_factory = sqlite3.Row
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -477,7 +524,7 @@ def query_expenses(
 
         where_sql = " AND ".join(conditions)
 
-        with sqlite3.connect(DB_PATH) as conn:
+        with sqlite3.connect(get_db_path()) as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
             cursor.execute(
@@ -527,7 +574,7 @@ def update_expense(
 ) -> Optional[Dict[str, Any]]:
     """Update an active expense entry and record its previous snapshot in the undo log."""
     try:
-        with sqlite3.connect(DB_PATH) as conn:
+        with sqlite3.connect(get_db_path()) as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
 
@@ -599,7 +646,7 @@ def soft_delete_expense(
 ) -> Optional[Dict[str, Any]]:
     """Soft-delete an active expense entry and save undo log so deletion is reversible."""
     try:
-        with sqlite3.connect(DB_PATH) as conn:
+        with sqlite3.connect(get_db_path()) as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
 
@@ -652,7 +699,7 @@ def soft_delete_expense(
 def undo_last_bookkeeping_action() -> Dict[str, Any]:
     """Revert the most recent non-undone bookkeeping mutation (batch_insert, update, or delete)."""
     try:
-        with sqlite3.connect(DB_PATH) as conn:
+        with sqlite3.connect(get_db_path()) as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
             cursor.execute(
@@ -710,7 +757,7 @@ def get_financial_summary(days: int = 30, ledger_scope: str = "farm") -> dict:
     """
     try:
         scope = (ledger_scope or "farm").lower()
-        with sqlite3.connect(DB_PATH) as conn:
+        with sqlite3.connect(get_db_path()) as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
             cursor.execute(
@@ -854,7 +901,7 @@ def record_sale(
     dedup_raw = f"sale|{s_date}|{crop_clean}|{q_val:.2f}|{u_price:.2f}|{calc_total:.2f}|{buyer_clean.lower()}"
     dedup_hash = hashlib.sha256(dedup_raw.encode("utf-8")).hexdigest()[:24]
 
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(get_db_path())
     conn.row_factory = sqlite3.Row
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -911,7 +958,7 @@ def record_sale_payment(
     p_date = payment_date or datetime.now().strftime("%Y-%m-%d")
     pay_amt = round(float(payment_amount), 2)
 
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(get_db_path())
     conn.row_factory = sqlite3.Row
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -987,7 +1034,7 @@ def update_sale(
     sale_date: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     """Update a sale record and recalculate totals, balance, and payment status deterministically."""
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(get_db_path())
     conn.row_factory = sqlite3.Row
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -1088,7 +1135,7 @@ def query_sales_revenue(
 
         where_sql = " AND ".join(conditions)
 
-        with sqlite3.connect(DB_PATH) as conn:
+        with sqlite3.connect(get_db_path()) as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
             cursor.execute(
@@ -1158,7 +1205,7 @@ def log_farm_activity(activity: str, crop: str = None, details: str = None) -> d
     """Log an agronomic farm activity (spraying, sowing, harvest, weeding)."""
     try:
         now = datetime.utcnow().isoformat()
-        with sqlite3.connect(DB_PATH, timeout=15.0) as conn:
+        with sqlite3.connect(get_db_path(), timeout=15.0) as conn:
             cursor = conn.cursor()
             cursor.execute("PRAGMA journal_mode=WAL")
             cursor.execute("PRAGMA synchronous=NORMAL")
@@ -1187,7 +1234,7 @@ def log_farm_activity(activity: str, crop: str = None, details: str = None) -> d
 def get_recent_farm_activities(limit: int = 5) -> list:
     """Retrieve recent farm activities from persistent storage."""
     try:
-        with sqlite3.connect(DB_PATH) as conn:
+        with sqlite3.connect(get_db_path()) as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
             cursor.execute(
@@ -1225,7 +1272,7 @@ def get_farmer_profile() -> Dict[str, Any]:
         "is_configured": False,
     }
     try:
-        with sqlite3.connect(DB_PATH) as conn:
+        with sqlite3.connect(get_db_path()) as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
             cursor.execute("SELECT * FROM farmer_profile WHERE id = 1")
@@ -1292,7 +1339,7 @@ def upsert_farmer_profile(
             else:
                 prefs[k] = v
 
-    with sqlite3.connect(DB_PATH) as conn:
+    with sqlite3.connect(get_db_path()) as conn:
         cursor = conn.cursor()
         cursor.execute(
             """
@@ -1315,7 +1362,7 @@ def upsert_farmer_profile(
 
 def clear_farmer_profile(include_plots: bool = False) -> None:
     """Delete persisted farmer profile (and optionally soft-delete all plots)."""
-    with sqlite3.connect(DB_PATH) as conn:
+    with sqlite3.connect(get_db_path()) as conn:
         cursor = conn.cursor()
         cursor.execute("DELETE FROM farmer_profile WHERE id = 1")
         if include_plots:
@@ -1336,7 +1383,7 @@ def upsert_farm_plot(
 ) -> Dict[str, Any]:
     """Create or update a persistent farm plot record (crop, acreage, sowing date, budget)."""
     now = datetime.utcnow().isoformat()
-    with sqlite3.connect(DB_PATH) as conn:
+    with sqlite3.connect(get_db_path()) as conn:
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
 
@@ -1413,7 +1460,7 @@ def upsert_farm_plot(
 def get_farm_plots(crop: Optional[str] = None) -> List[Dict[str, Any]]:
     """Retrieve active farm plots from persistent SQLite storage."""
     try:
-        with sqlite3.connect(DB_PATH) as conn:
+        with sqlite3.connect(get_db_path()) as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
             if crop:
@@ -1436,7 +1483,7 @@ def delete_farm_plot(
 ) -> Optional[Dict[str, Any]]:
     """Soft-delete a farm plot record by ID, plot name, or crop."""
     try:
-        with sqlite3.connect(DB_PATH) as conn:
+        with sqlite3.connect(get_db_path()) as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
             target = None
@@ -1505,7 +1552,7 @@ def save_weather_cache(
     try:
         now_iso = cached_at or datetime.now(timezone.utc).isoformat()
         data_str = json.dumps(data, ensure_ascii=False)
-        with sqlite3.connect(DB_PATH, timeout=15.0) as conn:
+        with sqlite3.connect(get_db_path(), timeout=15.0) as conn:
             cursor = conn.cursor()
             cursor.execute("PRAGMA journal_mode=WAL")
             cursor.execute("PRAGMA synchronous=NORMAL")
@@ -1542,7 +1589,7 @@ def get_weather_cache(
     Distinguishes live/fresh cache from stale cache.
     """
     try:
-        with sqlite3.connect(DB_PATH) as conn:
+        with sqlite3.connect(get_db_path()) as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
             cursor.execute(
@@ -1605,7 +1652,7 @@ def save_market_cache(
     try:
         now_iso = cached_at or datetime.now(timezone.utc).isoformat()
         records_str = json.dumps(records, ensure_ascii=False)
-        with sqlite3.connect(DB_PATH, timeout=15.0) as conn:
+        with sqlite3.connect(get_db_path(), timeout=15.0) as conn:
             cursor = conn.cursor()
             cursor.execute("PRAGMA journal_mode=WAL")
             cursor.execute("PRAGMA synchronous=NORMAL")
@@ -1636,7 +1683,7 @@ def get_market_cache(
 ) -> Optional[Dict[str, Any]]:
     """Retrieve cached AGMARKNET market records from SQLite with staleness metadata."""
     try:
-        with sqlite3.connect(DB_PATH) as conn:
+        with sqlite3.connect(get_db_path()) as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
             cursor.execute(
@@ -1670,4 +1717,3 @@ def get_market_cache(
     except Exception as e:
         logger.warning(f"Could not read market cache for {query_key}: {e}")
         return None
-

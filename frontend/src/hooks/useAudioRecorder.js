@@ -41,9 +41,10 @@ export function calculateRMS(float32Array) {
   return Math.sqrt(sum / float32Array.length);
 }
 
-const SILENCE_THRESHOLD = 0.015; // Threshold for background vs speech
-const SILENCE_DURATION_MS = 1400; // 1.4 seconds of silence triggers speech.end
-const SPEECH_MIN_DURATION_MS = 350; // Minimum speech time before silence detection arms
+const MIN_SPEECH_THRESHOLD = 0.008;
+const SILENCE_DURATION_MS = 1800; // Avoid cutting off deliberate or accented speech pauses
+const SPEECH_MIN_DURATION_MS = 300;
+const MAX_SPEECH_DURATION_MS = 30000; // Bound one turn and its memory use
 
 export function useAudioRecorder({
   onAudioChunk,
@@ -62,11 +63,13 @@ export function useAudioRecorder({
   const speechDetectedRef = useRef(false);
   const speechStartTimeRef = useRef(null);
   const isRecordingRef = useRef(false);
+  const noiseFloorRef = useRef(0.004);
 
   // Buffer samples to form regular ~500ms - 1000ms chunks for Wispr
   const audioBufferRef = useRef([]);
   const samplesAccumulatedRef = useRef(0);
   const SAMPLES_PER_CHUNK = Math.floor(sampleRate * 0.5); // 0.5s chunks (8000 samples)
+  const PRE_ROLL_SAMPLES = Math.floor(sampleRate * 0.5);
 
   const flushAudioBuffer = useCallback(() => {
     if (audioBufferRef.current.length === 0) return;
@@ -127,6 +130,7 @@ export function useAudioRecorder({
       silenceStartRef.current = null;
       speechDetectedRef.current = false;
       speechStartTimeRef.current = null;
+      noiseFloorRef.current = 0.004;
       audioBufferRef.current = [];
       samplesAccumulatedRef.current = 0;
       isRecordingRef.current = true;
@@ -146,7 +150,18 @@ export function useAudioRecorder({
         const rms = calculateRMS(float32);
         const now = Date.now();
 
-        if (rms > SILENCE_THRESHOLD) {
+        // Learn the room noise floor before speech begins. The lower bound keeps
+        // quiet regional accents audible, while the adaptive component avoids
+        // treating fans and steady background noise as speech.
+        if (!speechDetectedRef.current) {
+          noiseFloorRef.current = (noiseFloorRef.current * 0.92) + (Math.min(rms, 0.03) * 0.08);
+        }
+        const speechThreshold = Math.max(
+          MIN_SPEECH_THRESHOLD,
+          Math.min(0.04, noiseFloorRef.current * 3.0)
+        );
+
+        if (rms > speechThreshold) {
           silenceStartRef.current = null;
           if (!speechDetectedRef.current) {
             speechDetectedRef.current = true;
@@ -173,8 +188,28 @@ export function useAudioRecorder({
         audioBufferRef.current.push(new Float32Array(float32));
         samplesAccumulatedRef.current += float32.length;
 
-        if (samplesAccumulatedRef.current >= SAMPLES_PER_CHUNK) {
+        // Keep only a short pre-roll before speech so an open microphone cannot
+        // grow memory or upload minutes of room noise.
+        if (!speechDetectedRef.current && samplesAccumulatedRef.current > PRE_ROLL_SAMPLES) {
+          while (
+            audioBufferRef.current.length > 1 &&
+            samplesAccumulatedRef.current - audioBufferRef.current[0].length >= PRE_ROLL_SAMPLES
+          ) {
+            samplesAccumulatedRef.current -= audioBufferRef.current[0].length;
+            audioBufferRef.current.shift();
+          }
+        }
+
+        const speechDuration = speechDetectedRef.current
+          ? now - (speechStartTimeRef.current || now)
+          : 0;
+        if (speechDetectedRef.current && samplesAccumulatedRef.current >= SAMPLES_PER_CHUNK) {
           flushAudioBuffer();
+        }
+        if (speechDetectedRef.current && speechDuration >= MAX_SPEECH_DURATION_MS) {
+          flushAudioBuffer();
+          isRecordingRef.current = false;
+          onSilenceDetected?.(positionRef.current);
         }
       };
 

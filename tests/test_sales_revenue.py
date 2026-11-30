@@ -93,7 +93,14 @@ class TestVoiceSalesAndRevenueTracking(unittest.TestCase):
             u_pay = "வியாபாரி முருகனிடமிருந்து 6000 ரூபாய் பாக்கி பணம் வந்தது"
             nlu_pay = SemanticRuleExtractor.parse(u_pay, ctx)
             self.assertEqual(nlu_pay.tool_name, "record_sale_payment")
-            res_pay = await registry.execute(nlu_pay.tool_name, nlu_pay.arguments, language="ta")
+            pay_req = await registry.execute(nlu_pay.tool_name, nlu_pay.arguments, language="ta")
+            self.assertEqual(pay_req.status, "needs_confirmation")
+            res_pay = await registry.execute(
+                pay_req.pending_action["tool_name"],
+                pay_req.pending_action["arguments"],
+                confirmed=True,
+                language="ta",
+            )
             self.assertEqual(res_pay.ui_card["badge"], "PAYMENT UPDATED")
             # Total outstanding: (11000 - 6000) + 15000 = 20000
             self.assertEqual(res_pay.ui_card["data"]["payment_summary"]["total_outstanding"], 20000.0)
@@ -109,7 +116,14 @@ class TestVoiceSalesAndRevenueTracking(unittest.TestCase):
             # 5. Correct last sale's unit price ("கடைசி விற்பனை விலையை 35 ஆக மாற்று") -> 500 * 35 = 17500
             nlu_corr = SemanticRuleExtractor.parse("கடைசி விற்பனை விலையை 35 ஆக மாற்று", ctx)
             self.assertEqual(nlu_corr.tool_name, "correct_sale")
-            res_corr = await registry.execute(nlu_corr.tool_name, nlu_corr.arguments, language="ta")
+            corr_req = await registry.execute(nlu_corr.tool_name, nlu_corr.arguments, language="ta")
+            self.assertEqual(corr_req.status, "needs_confirmation")
+            res_corr = await registry.execute(
+                corr_req.pending_action["tool_name"],
+                corr_req.pending_action["arguments"],
+                confirmed=True,
+                language="ta",
+            )
             self.assertEqual(res_corr.ui_card["badge"], "SALE CORRECTED")
             # Updated revenue: 36000 + 17500 = 53500
             self.assertEqual(res_corr.ui_card["data"]["payment_summary"]["total_revenue"], 53500.0)

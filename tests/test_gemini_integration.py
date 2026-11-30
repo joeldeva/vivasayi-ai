@@ -52,7 +52,7 @@ class TestGeminiIntegration(unittest.TestCase):
                 status = gemini_service.get_gemini_status()
                 self.assertEqual(status["key_status"], "Key not set")
                 self.assertEqual(status["model"], "gemini-3-flash-preview")
-                self.assertEqual(status["stt_model"], "gemini-3-flash-preview")
+                self.assertEqual(status["stt_model"], "gemini-3.1-flash-lite-preview")
 
                 transport = httpx.ASGITransport(app=app)
                 async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
@@ -62,6 +62,8 @@ class TestGeminiIntegration(unittest.TestCase):
                     self.assertFalse(h["gemini_configured"])
                     self.assertEqual(h["gemini_key_status"], "Key not set")
                     self.assertIn("gemini_stt_model", h)
+                    if h["active_stt"] != "faster-whisper":
+                        self.assertIsNone(h["whisper_details"])
                     self.assertNotIn("AIza", r_health.text)
 
                     r_cfg = await client.get("/config")
@@ -115,7 +117,7 @@ class TestGeminiIntegration(unittest.TestCase):
                             language="en",
                             context=SessionContext(),
                             active_stt_id="gemini",
-                            active_stt_label="Gemini Flash Audio (gemini-2.5-flash)",
+                            active_stt_label="Gemini Flash Audio (gemini-3.1-flash-lite-preview)",
                         )
                         self.assertEqual(resp["tool_call"]["name"], "get_weather")
                         self.assertIn("Gemini", resp["provider_info"]["nlu"])
