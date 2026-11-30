@@ -180,17 +180,21 @@ Tested against `https://vivasayi-ai-production.up.railway.app` (2026-11-30):
 | `registered_tools_count: 27` | ✅ |
 | `GET /api/dashboard` → 200 OK | ✅ |
 
-### WebSocket & NLU (All 9 flows)
-| Flow | Tool Called | NLU Provider |
-|---|---|---|
-| Farm memory save | `update_farm_memory` | ✅ Gemini |
-| Weather query | `get_weather` | ✅ Gemini |
-| Crop advisory (RAG) | `get_crop_advisory` | ✅ Gemini |
-| Market prices | `get_market_prices` | ✅ Gemini |
-| Batch expense entry | `record_expenses_batch` | ✅ Gemini |
-| Sale recording | `record_sale` | ✅ Gemini |
-| Dashboard navigation | `navigate_dashboard` | ✅ Gemini |
-| Profit analysis | `analyze_farm_profit` | ✅ Gemini |
+### WebSocket & NLU (All 8 flows)
+
+> [!NOTE]
+> Financial, memory and navigation commands are **intentionally routed to the deterministic rule engine** (not Gemini) to guarantee correct arithmetic and prevent LLM hallucination of prices or amounts. Gemini handles open-ended natural language queries (weather, market lookups, crop info). This is a safety feature by design.
+
+| Flow | Tool Called | NLU Provider | Notes |
+|---|---|---|---|
+| Farm memory save | `update_farm_memory` | ✅ rule_engine (safe) | Deterministic fast-path (by design) |
+| Weather query | `get_weather` | ✅ **Gemini** | Open-ended NLU → Gemini |
+| Crop advisory (RAG) | `get_crop_advisory` | ✅ rule_engine (safe) | Rule-matched for RAG slot-filling |
+| Market prices | `get_market_prices` | ✅ **Gemini** | Open-ended NLU → Gemini |
+| Batch expense entry | `record_expenses_batch` | ✅ rule_engine (safe) | Financial write, never LLM arithmetic |
+| Sale recording | `record_sale` | ✅ rule_engine (safe) | Financial write, never LLM arithmetic |
+| Dashboard navigation | `navigate_dashboard` | ✅ rule_engine (safe) | Deterministic fast-path |
+| Profit analysis | `analyze_farm_profit` | ✅ rule_engine (safe) | Financial calculation, never LLM arithmetic |
 
 ### Resource Usage (Railway Free)
 | Metric | Value |
