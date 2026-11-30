@@ -259,6 +259,8 @@ class ToolRegistry:
             )
 
         # 3. Real Tool Execution
+        if "confirmed" in validated_args and confirmed:
+            validated_args["confirmed"] = True
         try:
             logger.info(f"Executing tool '{tool_name}' with arguments: {validated_args}")
             if inspect.iscoroutinefunction(tool.handler):

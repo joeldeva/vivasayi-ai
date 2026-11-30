@@ -2,11 +2,18 @@ import os
 import re
 import json
 import logging
+from datetime import datetime, timedelta
 from typing import Dict, Any, Optional, List, Tuple
 import httpx
 from pydantic import BaseModel
 
 from .tools.registry import registry, ToolExecutionResult
+from .tools.expense_parser import (
+    extract_multiple_expenses,
+    parse_transaction_date,
+    extract_crop_from_text,
+    _match_item_and_category,
+)
 
 logger = logging.getLogger("vivasayi.llm")
 
@@ -24,6 +31,7 @@ class SessionContext(BaseModel):
     pending_advisory_slot: Optional[str] = None  # "crop" | "location" | "growth_stage"
     pending_action: Optional[Dict[str, Any]] = None  # Two-step confirmation for financial writes
     pending_location_confirmation: Optional[Dict[str, Any]] = None  # Disambiguation for locations like Attur
+    pending_expense_clarification: Optional[Dict[str, Any]] = None  # Clarification for ambiguous expense slots
     active_language: str = "ta"
     history: List[Dict[str, str]] = []
 
@@ -47,6 +55,9 @@ class SessionContext(BaseModel):
 
     def clear_pending_location(self):
         self.pending_location_confirmation = None
+
+    def clear_pending_expense_clarification(self):
+        self.pending_expense_clarification = None
 
 
 class IntentExtractionResult(BaseModel):
@@ -264,7 +275,54 @@ class SemanticRuleExtractor:
                     provider="rule_engine",
                 )
 
-        # 0. Check for pending multi-turn advisory slot-filling!
+        # 0B. Check for pending expense ambiguity clarification
+        if context.pending_expense_clarification:
+            pending_exp = context.pending_expense_clarification
+            entries = list(pending_exp.get("entries", []))
+            ambiguous = list(pending_exp.get("ambiguous", []))
+            if ambiguous:
+                current_amb = dict(ambiguous.pop(0))
+                missing_slot = pending_exp.get("missing_slot")
+                if missing_slot == "expense_amount":
+                    amt = _extract_amount(text)
+                    if amt is not None:
+                        entries.append({
+                            "tx_type": "expense",
+                            "item": current_amb.get("item", "பொது செலவு"),
+                            "amount": round(float(amt), 2),
+                            "category": current_amb.get("category", "general"),
+                            "crop": current_amb.get("crop") or context.last_crop,
+                            "transaction_date": current_amb.get("transaction_date"),
+                        })
+                        context.clear_pending_expense_clarification()
+                        return IntentExtractionResult(
+                            intent="record_expenses_batch",
+                            tool_name="record_expenses_batch",
+                            arguments={"entries": entries, "ambiguous": ambiguous},
+                            provider="rule_engine",
+                        )
+                elif missing_slot == "expense_item":
+                    item_lbl, cat = _match_item_and_category(text)
+                    if not item_lbl:
+                        item_lbl = text.strip()
+                        cat = "general"
+                    entries.append({
+                        "tx_type": "expense",
+                        "item": item_lbl,
+                        "amount": float(current_amb.get("amount", 0)),
+                        "category": cat or "general",
+                        "crop": extract_crop_from_text(text) or current_amb.get("crop") or context.last_crop,
+                        "transaction_date": current_amb.get("transaction_date"),
+                    })
+                    context.clear_pending_expense_clarification()
+                    return IntentExtractionResult(
+                        intent="record_expenses_batch",
+                        tool_name="record_expenses_batch",
+                        arguments={"entries": entries, "ambiguous": ambiguous},
+                        provider="rule_engine",
+                    )
+
+        # 0C. Check for pending multi-turn advisory slot-filling!
         if context.pending_advisory_slot:
             slot = context.pending_advisory_slot
             if slot == "crop":
@@ -316,7 +374,62 @@ class SemanticRuleExtractor:
                     provider="rule_engine",
                 )
 
-        # 2. Financial writes (sale or expense) -> requires confirmation!
+        # 1B. Undo bookkeeping action
+        if has_any(["திரும்பப் பெறு", "திரும்பப்பெறு", "முந்தையதை ரத்து", "கடைசி மாற்றத்தை", "undo", "revert"]):
+            return IntentExtractionResult(
+                intent="undo_bookkeeping",
+                tool_name="undo_bookkeeping",
+                arguments={},
+                provider="rule_engine",
+            )
+
+        # 1C. Delete expense entry
+        if has_any(["நீக்கு", "அழி", "delete expense", "remove expense", "delete last", "delete entry", "remove last"]):
+            args: Dict[str, Any] = {}
+            id_m = re.search(r'(?:#|id\s*|எண்\s*)(\d+)', t, re.I)
+            if id_m:
+                args["expense_id"] = int(id_m.group(1))
+            else:
+                item_lbl, cat = _match_item_and_category(text)
+                if item_lbl:
+                    args["item_match"] = item_lbl.split("(")[0].strip()
+            return IntentExtractionResult(
+                intent="delete_expense",
+                tool_name="delete_expense",
+                arguments=args,
+                provider="rule_engine",
+            )
+
+        # 1D. Correct / edit expense entry
+        if has_any(["மாற்று", "மாத்து", "திருத்து", "edit expense", "correct expense", "update expense", "change last", "correct last", "change amount"]):
+            args = {}
+            id_m = re.search(r'(?:#|id\s*|எண்\s*)(\d+)', t, re.I)
+            if id_m:
+                args["expense_id"] = int(id_m.group(1))
+            else:
+                item_lbl, _ = _match_item_and_category(text)
+                if item_lbl:
+                    args["item_match"] = item_lbl.split("(")[0].strip()
+
+            amt = _extract_amount(text)
+            if amt is not None:
+                args["amount"] = amt
+
+            if any(k in t for k in ["நேற்று", "நேத்து", "yesterday", "முந்தாநேற்று", "இன்று", "today"]) or re.search(r'\d{1,4}[/-]\d{1,2}[/-]\d{2,4}', text):
+                args["transaction_date"] = parse_transaction_date(text)
+
+            explicit_crop = extract_crop_from_text(text)
+            if explicit_crop:
+                args["crop"] = explicit_crop
+
+            return IntentExtractionResult(
+                intent="correct_expense",
+                tool_name="correct_expense",
+                arguments=args,
+                provider="rule_engine",
+            )
+
+        # 2. Financial writes (sale or multi-expense bookkeeping) -> requires confirmation!
         # Sale patterns: வித்தேன், விற்றேன், விற்பனை, sold, sale
         if has_any(["வித்தேன்", "விற்றேன்", "விற்பனை", "விற்று", "sold", "sale", "selling"]):
             amount = _extract_amount(text)
@@ -339,31 +452,58 @@ class SemanticRuleExtractor:
                 provider="rule_engine",
             )
 
-        # Expense patterns: வாங்கினேன், செலவு, வாங்கியது, bought, purchased, expense, spent
-        if has_any(["வாங்கினேன்", "வாங்கியது", "செலவு", "செலவழித்தேன்", "bought", "purchased", "expense", "spent", "cost"]):
-            amount = _extract_amount(text)
-            crop = _extract_crop(text, context)
-            args = {"tx_type": "expense"}
-            if amount is not None:
-                args["amount"] = amount
-            if crop:
-                args["crop"] = crop
+        # 2B. Expense search/filter queries (must check before write triggers!)
+        is_expense_query = has_any([
+            "செலவு பட்டியல்", "செலவு விவரம்", "செலவுகள்", "மொத்த செலவு",
+            "எவ்வளவு செலவு", "செலவு எவ்வளவு", "செலவு காட்டு", "செலவு தேடு",
+            "show expenses", "list expenses", "search expenses", "filter expenses",
+            "expense table", "expense summary", "category summary", "how much spent",
+            "total expenses", "expenses for", "expenses on",
+        ])
+        if is_expense_query:
+            args = {"limit": 25}
+            explicit_crop = extract_crop_from_text(text)
+            if explicit_crop:
+                args["crop"] = explicit_crop
 
-            category = "general"
-            if has_any(["உரம்", "fertilizer", "யூரியா", "dap"]):
-                category = "fertilizer"
-            elif has_any(["விதை", "seed"]):
-                category = "seeds"
-            elif has_any(["மருந்து", "பூச்சிக்கொல்லி", "pesticide"]):
-                category = "pesticide"
-            elif has_any(["கூலி", "ஆள் கூலி", "labor", "labour"]):
-                category = "labor"
-            args["category"] = category
+            item_lbl, cat = _match_item_and_category(text)
+            if cat and cat != "general":
+                # If broad category word (like fertilizer/உரம்) vs specific item (like diesel/டீசல்)
+                if any(k in t for k in ["டீசல்", "diesel", "யூரியா", "urea", "டிஏபி", "dap"]):
+                    args["item_query"] = item_lbl.split("(")[0].strip() if item_lbl else None
+                else:
+                    args["category"] = cat
+
+            if has_any(["நேற்று", "நேத்து", "yesterday"]):
+                d_yest = parse_transaction_date("yesterday")
+                args["date_from"] = d_yest
+                args["date_to"] = d_yest
+            elif has_any(["இன்று", "இன்னைக்கு", "today"]):
+                d_today = parse_transaction_date("today")
+                args["date_from"] = d_today
+                args["date_to"] = d_today
+            elif has_any(["இந்த வாரம்", "7 நாட்கள்", "this week", "last 7 days", "past week"]):
+                today_dt = datetime.now().date()
+                args["date_from"] = (today_dt - timedelta(days=7)).strftime("%Y-%m-%d")
+                args["date_to"] = today_dt.strftime("%Y-%m-%d")
 
             return IntentExtractionResult(
-                intent="record_financial_transaction",
-                tool_name="record_financial_transaction",
+                intent="query_expenses",
+                tool_name="query_expenses",
                 arguments=args,
+                provider="rule_engine",
+            )
+
+        # 2C. Multi-expense bookkeeping write: வாங்கினேன், செலவு, bought, purchased, spent, paid
+        if has_any(["வாங்கினேன்", "வாங்கியது", "செலவு", "செலவழித்தேன்", "கொடுத்தேன்", "bought", "purchased", "expense", "spent", "paid", "cost"]):
+            parsed_batch = extract_multiple_expenses(text, session_crop=context.last_crop)
+            return IntentExtractionResult(
+                intent="record_expenses_batch",
+                tool_name="record_expenses_batch",
+                arguments={
+                    "entries": parsed_batch["entries"],
+                    "ambiguous": parsed_batch["ambiguous"],
+                },
                 provider="rule_engine",
             )
 
@@ -541,12 +681,24 @@ async def extract_intent_with_llm(
     with zero-config fallback to SemanticRuleExtractor.
     NEVER allows the LLM to invent tool results!
     """
-    # 1. Quick check for confirmation, location disambiguation, or advisory slot-filling
-    if context.pending_action or context.pending_location_confirmation or context.pending_advisory_slot:
-        # Rule check handles pending confirmations and slot-filling instantaneously and accurately
-        res = SemanticRuleExtractor.parse(text, context)
-        if res.is_confirmation_response or res.tool_name:
-            return res
+    # 1. Quick check for pending confirmations, clarifications, or multi-expense bookkeeping
+    # Multi-expense extraction, corrections, deletes, undo & ledger queries must NEVER rely on LLM arithmetic!
+    rule_res = SemanticRuleExtractor.parse(text, context)
+    if (
+        context.pending_action
+        or context.pending_location_confirmation
+        or context.pending_advisory_slot
+        or context.pending_expense_clarification
+        or rule_res.tool_name in (
+            "record_expenses_batch",
+            "query_expenses",
+            "correct_expense",
+            "delete_expense",
+            "undo_bookkeeping",
+        )
+    ):
+        if rule_res.is_confirmation_response or rule_res.tool_name:
+            return rule_res
 
     # 2. Try Ollama LLM if available
     is_available, _ = await check_ollama_status()

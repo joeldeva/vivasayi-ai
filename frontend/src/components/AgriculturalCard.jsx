@@ -18,6 +18,7 @@ export default function AgriculturalCard({ card, pendingConfirmation = false }) 
           {type === 'crop_info' && '🌿'}
           {type === 'crop_advisory_rag' && '🔬'}
           {type === 'financial_transaction' && '💰'}
+          {type === 'expense_ledger' && '🧾'}
           {type === 'confirmation_request' && '⚠️'}
           {type === 'financial_summary' && '📊'}
           {type === 'clarification' && '❓'}
@@ -533,6 +534,50 @@ export default function AgriculturalCard({ card, pendingConfirmation = false }) 
                 🗣️ மாவட்டத்தின் பெயரை மட்டும் வாய்மொழியாக சொல்லுங்கள்
               </div>
             </div>
+          ) : data.is_batch && data.entries ? (
+            <div className="bg-amber-500/10 border border-amber-500/30 p-3 rounded-xl space-y-2">
+              <div className="flex items-center justify-between text-[11px] text-amber-200 font-bold">
+                <span>⚠️ செலவுகள் உறுதிப்படுத்தல் ({data.entries.length} பதிவுகள்)</span>
+                <span className="text-[10px] font-mono bg-amber-950/60 px-1.5 py-0.5 rounded">
+                  📅 {data.transaction_date}
+                </span>
+              </div>
+
+              <div className="overflow-x-auto rounded-lg border border-amber-500/20">
+                <table className="w-full text-left border-collapse text-[10px]">
+                  <thead>
+                    <tr className="bg-amber-950/50 text-amber-200 border-b border-amber-500/20">
+                      <th className="py-1 px-2">பொருள் (Item)</th>
+                      <th className="py-1 px-2">பிரிவு</th>
+                      <th className="py-1 px-2">பயிர்</th>
+                      <th className="py-1 px-2 text-right">தொகை</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-amber-500/10">
+                    {data.entries.map((entry, idx) => (
+                      <tr key={idx} className="text-agri-cream-100">
+                        <td className="py-1 px-2 font-medium">{entry.item}</td>
+                        <td className="py-1 px-2 text-amber-200/80 uppercase text-[9px]">{entry.category}</td>
+                        <td className="py-1 px-2 text-agri-green-300">{entry.crop || '—'}</td>
+                        <td className="py-1 px-2 text-right font-bold text-amber-200">
+                          ₹{Number(entry.amount)?.toLocaleString()}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr className="bg-amber-950/60 border-t border-amber-500/30 font-bold text-amber-200">
+                      <td colSpan={3} className="py-1.5 px-2">மொத்த கூட்டுத்தொகை (Total)</td>
+                      <td className="py-1.5 px-2 text-right">₹{Number(data.batch_total)?.toLocaleString()}</td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+
+              <div className="pt-1 border-t border-amber-500/20 text-[11px] font-semibold text-amber-300">
+                🗣️ வாய்மொழியாக உறுதிப்படுத்தவும்: <span className="underline">"ஆம் / சரி"</span> அல்லது <span className="underline">"வேண்டாம் / ரத்து"</span>
+              </div>
+            </div>
           ) : (
             <div className="bg-amber-500/10 border border-amber-500/30 p-3 rounded-xl space-y-1.5">
               <div className="text-[11px] text-amber-200 font-bold flex items-center gap-1.5">
@@ -578,6 +623,125 @@ export default function AgriculturalCard({ card, pendingConfirmation = false }) 
         </div>
       )}
 
+      {/* Expense Ledger Table & Category Summary Card */}
+      {type === 'expense_ledger' && (
+        <div className="space-y-2.5 text-xs">
+          {/* Action Status Banner */}
+          {data.action_note_ta && (
+            <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-2.5 py-1.5 text-[11px] text-emerald-200">
+              {data.action_note_ta}
+            </div>
+          )}
+
+          {/* Active Filters */}
+          {data.filters && Object.values(data.filters).some(Boolean) && (
+            <div className="flex flex-wrap gap-1 text-[9px]">
+              {data.filters.crop && (
+                <span className="px-2 py-0.5 rounded-full bg-agri-green-800/80 text-agri-green-200 border border-agri-green-600/40">
+                  🌾 {data.filters.crop}
+                </span>
+              )}
+              {data.filters.category && (
+                <span className="px-2 py-0.5 rounded-full bg-agri-green-800/80 text-amber-200 border border-agri-green-600/40">
+                  🏷️ {data.filters.category}
+                </span>
+              )}
+              {data.filters.item_query && (
+                <span className="px-2 py-0.5 rounded-full bg-agri-green-800/80 text-blue-200 border border-agri-green-600/40">
+                  🔍 {data.filters.item_query}
+                </span>
+              )}
+              {data.filters.date_from && (
+                <span className="px-2 py-0.5 rounded-full bg-agri-green-800/80 text-agri-cream-200 border border-agri-green-600/40">
+                  📅 {data.filters.date_from}
+                </span>
+              )}
+            </div>
+          )}
+
+          {/* Category Summaries */}
+          {data.category_summary && data.category_summary.length > 0 && (
+            <div className="bg-agri-green-900/50 border border-agri-green-700/40 rounded-xl p-2.5 space-y-1.5">
+              <div className="flex items-center justify-between text-[10px] font-bold uppercase text-emerald-300 tracking-wider">
+                <span>📊 பிரிவு வாரியான செலவு (Category Summary)</span>
+                <span className="text-amber-200">மொத்தம் ₹{Number(data.total_amount)?.toLocaleString()}</span>
+              </div>
+              <div className="space-y-1">
+                {data.category_summary.map((cat, idx) => (
+                  <div key={idx} className="space-y-0.5">
+                    <div className="flex items-center justify-between text-[10px]">
+                      <span className="text-agri-cream-100 capitalize font-medium">
+                        {cat.category} <span className="text-agri-green-300/80">({cat.count})</span>
+                      </span>
+                      <span className="text-amber-200 font-semibold">
+                        ₹{Number(cat.total)?.toLocaleString()} <span className="text-[9px] text-agri-green-300">({cat.percentage}%)</span>
+                      </span>
+                    </div>
+                    <div className="w-full h-1.5 bg-agri-green-950 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-emerald-400/80 rounded-full"
+                        style={{ width: `${Math.min(100, Math.max(4, cat.percentage))}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Expense Table */}
+          {data.rows && data.rows.length > 0 ? (
+            <div className="bg-agri-green-900/40 border border-agri-green-700/40 rounded-xl overflow-hidden">
+              <div className="px-2.5 py-1.5 bg-agri-green-950/60 border-b border-agri-green-700/40 flex items-center justify-between text-[10px]">
+                <span className="font-bold uppercase text-agri-cream-100 tracking-wider">
+                  🧾 செலவு அட்டவணை (Expense Table)
+                </span>
+                <span className="text-agri-green-300">{data.record_count} பதிவுகள்</span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-[10px]">
+                  <thead>
+                    <tr className="bg-agri-green-950/40 text-agri-green-300 border-b border-agri-green-800/60">
+                      <th className="py-1.5 px-2">#</th>
+                      <th className="py-1.5 px-2">தேதி</th>
+                      <th className="py-1.5 px-2">பொருள் / பிரிவு</th>
+                      <th className="py-1.5 px-2">பயிர்</th>
+                      <th className="py-1.5 px-2 text-right">தொகை</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-agri-green-800/40">
+                    {data.rows.map((row) => {
+                      const isHighlighted = data.highlight_ids && data.highlight_ids.includes(row.id);
+                      return (
+                        <tr
+                          key={row.id}
+                          className={isHighlighted ? 'bg-emerald-900/35 text-emerald-100' : 'text-agri-cream-200'}
+                        >
+                          <td className="py-1.5 px-2 font-mono text-[9px] text-agri-green-300">#{row.id}</td>
+                          <td className="py-1.5 px-2 text-[9px] whitespace-nowrap">{row.transaction_date}</td>
+                          <td className="py-1.5 px-2">
+                            <div className="font-semibold">{row.item}</div>
+                            <div className="text-[9px] text-agri-green-300/80 uppercase">{row.category}</div>
+                          </td>
+                          <td className="py-1.5 px-2 text-[9px]">{row.crop || '—'}</td>
+                          <td className="py-1.5 px-2 text-right font-bold text-amber-200 whitespace-nowrap">
+                            ₹{Number(row.amount)?.toLocaleString()}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : (
+            <div className="bg-agri-green-900/40 border border-agri-green-700/30 rounded-xl p-3 text-center text-[11px] text-agri-cream-200/80">
+              செலவு பதிவுகள் எதுவும் இல்லை (No matching expenses)
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Financial Summary Card */}
       {type === 'financial_summary' && (
         <div className="space-y-2 text-xs">
@@ -595,6 +759,18 @@ export default function AgriculturalCard({ card, pendingConfirmation = false }) 
               <div className="text-sm font-bold text-emerald-300">₹{Math.round(data.net_profit)?.toLocaleString()}</div>
             </div>
           </div>
+          {data.category_summary && data.category_summary.length > 0 && (
+            <div className="bg-agri-green-900/40 border border-agri-green-700/40 rounded-xl p-2 space-y-1">
+              <div className="text-[9px] uppercase font-bold text-agri-green-300">பிரிவு வாரியான செலவு:</div>
+              <div className="flex flex-wrap gap-1.5">
+                {data.category_summary.map((cat, idx) => (
+                  <span key={idx} className="text-[10px] px-2 py-0.5 rounded-lg bg-agri-green-950/60 border border-agri-green-700/40 text-amber-200">
+                    {cat.category}: ₹{Number(cat.total)?.toLocaleString()} ({cat.percentage}%)
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 

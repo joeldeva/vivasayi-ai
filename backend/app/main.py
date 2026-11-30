@@ -175,13 +175,21 @@ async def execute_farmer_command(
             if tool_result.status in ["success", "help"]:
                 context.clear_pending_location()
 
-        # Handle pending advisory clarification slot
+        # Handle pending advisory clarification slot or expense clarification
         if tool_result.status == "needs_clarification" and tool_result.tool_name == "get_crop_advisory":
             missing = (tool_result.ui_card or {}).get("data", {}).get("missing_parameter")
             if missing in ["crop", "location", "growth_stage"]:
                 context.pending_advisory_slot = missing
-        elif tool_result.status in ["success", "help"]:
+        elif tool_result.status == "needs_clarification" and tool_result.pending_action and tool_result.pending_action.get("type") == "expense_clarification":
+            context.pending_expense_clarification = tool_result.pending_action
+        elif tool_result.status in ["needs_confirmation", "success", "help"]:
             context.clear_pending_advisory()
+            context.clear_pending_expense_clarification()
+
+        if nlu_result.arguments.get("entries"):
+            first_crop = nlu_result.arguments["entries"][0].get("crop")
+            if first_crop:
+                context.update_crop(first_crop)
 
     # 4. Unknown intent or general query
     else:
