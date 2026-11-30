@@ -201,13 +201,13 @@ export function useVoiceLoop() {
   });
 
   // Resume listening helper with echo cooldown
-  const resumeListening = useCallback(() => {
+  const resumeListening = useCallback((delayMs = 350) => {
     if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current);
 
     setPartialTranscript('');
     setState('listening');
 
-    // 350ms delay to prevent mic from transcribing assistant's own voice
+    // Cooldown delay prevents mic from transcribing assistant's own voice
     resumeTimerRef.current = setTimeout(async () => {
       if (stateRef.current === 'listening') {
         if (modeRef.current === 'webspeech') {
@@ -217,12 +217,16 @@ export function useVoiceLoop() {
             await recorderStart();
           } catch (err) {
             console.error('Failed to restart mic recording:', err);
-            setError('Microphone access interrupted. Tap orb to retry.');
+            const msg =
+              err?.code === 'MIC_PERMISSION_DENIED'
+                ? 'Microphone permission denied. Please allow browser mic access.'
+                : 'Microphone access interrupted. Tap orb to retry.';
+            setError(msg);
             setState('error');
           }
         }
       }
-    }, 350);
+    }, delayMs);
   }, [recorderStart]);
 
   // Voice output playback and automatic cycle back to listening
@@ -240,8 +244,10 @@ export function useVoiceLoop() {
       const ttsLang = getSpeechSynthesisLang(lang || langRef.current);
 
       speak(cleanVoiceText, ttsLang, () => {
-        // Automatically resume listening (unbroken conversation continuation!)
-        resumeListening();
+        // Only resume if still in speaking state (do not restart after explicit 'stop')
+        if (stateRef.current === 'speaking') {
+          resumeListening();
+        }
       });
     },
     [speak, recorderStop, resumeListening]
@@ -337,14 +343,17 @@ export function useVoiceLoop() {
           })
         );
       } else {
-        // Honest offline warning (never fabricate agricultural or financial tool data)
+        // Honest offline warning (never fabricate agricultural or financial tool data or loop infinitely)
         const offlineMsg =
           (language || langRef.current) === 'ta'
             ? 'பின்புல சேவையகத்துடன் இணைப்பு துண்டிக்கப்பட்டுள்ளது. இணையம் அல்லது சேவையகத்தைச் சரிபார்க்கவும்.'
             : 'Backend speech server is offline. Unable to run farm tools or fabricate responses.';
         setError(offlineMsg);
         setAssistantText(offlineMsg);
-        speakAndResume(offlineMsg, language || langRef.current);
+        setState('speaking');
+        speak(offlineMsg, getSpeechSynthesisLang(language || langRef.current), () => {
+          setState('error');
+        });
       }
     },
     [speak, speakAndResume, resumeListening, recorderStop]
@@ -394,17 +403,22 @@ export function useVoiceLoop() {
       };
 
       recognition.onerror = (e) => {
+        if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+          setError('Microphone permission denied for browser speech recognition.');
+          setState('error');
+          return;
+        }
         if (e.error !== 'no-speech') {
           console.warn('WebSpeech error:', e.error);
         }
         if (stateRef.current === 'listening') {
-          resumeListening();
+          resumeListening(1200);
         }
       };
 
       recognition.onend = () => {
         if (stateRef.current === 'listening' && modeRef.current === 'webspeech') {
-          resumeListening();
+          resumeListening(800);
         }
       };
 

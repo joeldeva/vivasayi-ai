@@ -36,9 +36,9 @@ const STATUS_META = {
 export default function StatusIndicator({ state = 'idle', isActivated = false }) {
   if (!isActivated) {
     return (
-      <div className="inline-flex items-center gap-2.5 px-4 py-2 rounded-full border border-agri-cream-200/40 bg-agri-green-950/60 text-agri-cream-100 text-base font-semibold">
-        <span className="w-3 h-3 rounded-full bg-agri-cream-300" />
-        <span>தொடங்க மைக்ரோஃபோனைத் தொடவும் • Tap Orb Once to Activate</span>
+      <div className="inline-flex flex-wrap items-center justify-center sm:justify-start gap-2 px-3.5 py-2 rounded-2xl sm:rounded-full border border-agri-cream-200/40 bg-agri-green-950/60 text-agri-cream-100 text-sm sm:text-base font-semibold max-w-full">
+        <span className="w-2.5 h-2.5 rounded-full bg-agri-cream-300 shrink-0" />
+        <span className="break-words">தொடங்க வட்டத்தைத் தொடவும் • Tap Orb Once to Activate</span>
       </div>
     );
   }
@@ -49,7 +49,7 @@ export default function StatusIndicator({ state = 'idle', isActivated = false })
     <div
       role="status"
       aria-live="polite"
-      className={`inline-flex items-center gap-3 px-4 py-2 rounded-full border-2 font-bold text-base sm:text-lg transition-all duration-300 ${meta.pillClass}`}
+      className={`inline-flex flex-wrap items-center justify-center sm:justify-start gap-2.5 px-3.5 py-2 rounded-2xl sm:rounded-full border-2 font-bold text-sm sm:text-lg max-w-full transition-all duration-300 ${meta.pillClass}`}
     >
       <span className={`w-3 h-3 rounded-full shrink-0 ${meta.dotClass}`} />
       <span>

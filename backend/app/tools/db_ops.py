@@ -46,8 +46,18 @@ def record_financial_transaction(
     notes: Optional[str] = None,
     item: Optional[str] = None,
     transaction_date: Optional[str] = None,
-) -> Dict[str, Any]:
+) -> Any:
     """Execute confirmed financial transaction write to SQLite database."""
+    if float(amount) <= 0:
+        return ToolExecutionResult(
+            tool_name="record_financial_transaction",
+            category="database",
+            success=False,
+            status="needs_clarification",
+            error="Amount must be positive",
+            spoken_text_ta="தொகை பூஜ்ஜியத்தை விட அதிகமாக இருக்க வேண்டும்.",
+            spoken_text_en="Transaction amount must be greater than zero.",
+        )
     res = db.record_transaction(
         tx_type=tx_type,
         amount=amount,
@@ -635,7 +645,29 @@ def record_sale(
             ui_card={"type": "clarification", "title": "விற்பனை விலை தேவை", "badge": "SALES", "data": {"missing_parameter": "price", "prompt": "விற்பனை விலை அல்லது மொத்த தொகை எவ்வளவு?"}},
         )
 
-    q_val = round(float(quantity_value or 1.0), 2)
+    if quantity_value is None or float(quantity_value) <= 0:
+        return ToolExecutionResult(
+            tool_name="record_sale",
+            category="database",
+            success=False,
+            status="needs_clarification",
+            error="Quantity must be greater than zero",
+            spoken_text_ta="விற்பனை அளவு பூஜ்ஜியத்தை விட அதிகமாக இருக்க வேண்டும்.",
+            spoken_text_en="Sale quantity must be greater than zero.",
+        )
+
+    if (unit_price is not None and float(unit_price) <= 0) or (total_amount is not None and float(total_amount) <= 0):
+        return ToolExecutionResult(
+            tool_name="record_sale",
+            category="database",
+            success=False,
+            status="needs_clarification",
+            error="Price or total amount must be greater than zero",
+            spoken_text_ta="விற்பனை விலை மற்றும் மொத்த தொகை பூஜ்ஜியத்தை விட அதிகமாக இருக்க வேண்டும்.",
+            spoken_text_en="Sale price and total amount must be greater than zero.",
+        )
+
+    q_val = round(float(quantity_value), 2)
     u_price = round(float(unit_price), 2) if unit_price is not None else round(float(total_amount) / q_val, 2)
     calc_total = round(q_val * u_price, 2) if unit_price is not None else round(float(total_amount), 2)
     rec_amt = round(min(calc_total, max(0.0, float(received_amount))), 2) if received_amount is not None else calc_total
@@ -944,6 +976,16 @@ def record_household_expense(
     """Record a household/family expense separately from farm finances (ledger_scope='household')."""
     t_date = transaction_date or db.datetime.now().strftime("%Y-%m-%d")
     amt = round(float(amount), 2)
+    if amt <= 0:
+        return ToolExecutionResult(
+            tool_name="record_household_expense",
+            category="database",
+            success=False,
+            status="needs_clarification",
+            error="Amount must be positive",
+            spoken_text_ta="வீட்டுச் செலவுத் தொகை பூஜ்ஜியத்தை விட அதிகமாக இருக்க வேண்டும்.",
+            spoken_text_en="Household expense amount must be greater than zero.",
+        )
 
     if not confirmed:
         summary_ta = f"வீட்டுக் கணக்கு உறுதிப்படுத்தல் ({t_date}): {item} ₹{int(round(amt)):,} (பண்ணை கணக்கிலிருந்து தனி). பதிவு செய்யட்டுமா? 'ஆம்' அல்லது 'வேண்டாம்' என்று சொல்லுங்கள்."

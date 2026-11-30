@@ -305,7 +305,7 @@ class ToolRegistry:
                     "type": "error",
                     "title": "பிழை (Error)",
                     "badge": "TOOL ERROR",
-                    "data": {"message": str(exec_err)},
+                    "data": {"message": "An internal error occurred while executing this tool."},
                 },
             )
 

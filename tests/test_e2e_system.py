@@ -173,6 +173,47 @@ class TestEndToEndSystem(unittest.TestCase):
 
         asyncio.run(run_resilience())
 
+    def test_03_qa_audit_regressions(self):
+        """Regression checks for NLU delete-expense phrases, calculation bounds, and financial validation."""
+        from app.tools.registry import registry
+
+        async def run_regressions():
+            ctx = SessionContext()
+
+            # 1. Delete item+expense phrases must route to delete_expense, never record_expenses_batch
+            for phrase in ("Delete labor expense", "Delete urea expense", "உரம் செலவு நீக்கு"):
+                nlu = SemanticRuleExtractor.parse(phrase, ctx)
+                self.assertEqual(nlu.tool_name, "delete_expense", f"Misrouted '{phrase}' to {nlu.tool_name}")
+
+            # 2. Calculations reject <= 0 acreage and unsupported crops instead of silently substituting paddy
+            r_neg = await registry.execute("calculate_fertilizer", {"crop": "paddy", "acreage": -2.0}, language="en")
+            self.assertFalse(r_neg.success)
+            self.assertEqual(r_neg.status, "needs_clarification")
+
+            r_unsup = await registry.execute("calculate_fertilizer", {"crop": "grapes", "acreage": 2.0}, language="en")
+            self.assertFalse(r_unsup.success)
+            self.assertEqual(r_unsup.status, "needs_clarification")
+
+            # 3. Sales and financial writes reject <= 0 quantity, price, or amount
+            r_bad_sale = await registry.execute(
+                "record_sale",
+                {"crop": "paddy", "quantity_value": 0, "unit_price": 2000},
+                language="en",
+            )
+            self.assertFalse(r_bad_sale.success)
+            self.assertEqual(r_bad_sale.status, "needs_clarification")
+
+            r_bad_tx = await registry.execute(
+                "record_financial_transaction",
+                {"tx_type": "expense", "amount": -500},
+                confirmed=True,
+                language="en",
+            )
+            self.assertFalse(r_bad_tx.success)
+            self.assertEqual(r_bad_tx.status, "needs_clarification")
+
+        asyncio.run(run_regressions())
+
 
 if __name__ == "__main__":
     unittest.main()

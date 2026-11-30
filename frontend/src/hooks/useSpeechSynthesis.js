@@ -103,11 +103,14 @@ export function useSpeechSynthesis() {
 
       let ended = false;
       const finish = () => {
-        if (!ended) {
+        if (!ended && utteranceRef.current === utterance) {
           ended = true;
           setIsSpeaking(false);
           utteranceRef.current = null;
           onEnd?.();
+        } else {
+          ended = true;
+          setIsSpeaking(false);
         }
       };
 
@@ -137,11 +140,11 @@ export function useSpeechSynthesis() {
   );
 
   const cancelSpeech = useCallback(() => {
+    utteranceRef.current = null;
     if (typeof window !== 'undefined' && window.speechSynthesis) {
       window.speechSynthesis.cancel();
     }
     setIsSpeaking(false);
-    utteranceRef.current = null;
   }, []);
 
   return {

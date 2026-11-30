@@ -31,7 +31,7 @@ logger = logging.getLogger("vivasayi.llm")
 
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://host.docker.internal:11434" if os.path.exists("/.dockerenv") else "http://localhost:11434")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen3.5:4b")
-LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "4.0"))
+LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "5.0"))
 
 
 class SessionContext(BaseModel):
@@ -624,7 +624,13 @@ class SemanticRuleExtractor:
             )
 
         # 1C. Delete expense entry
-        if has_any(["நீக்கு", "அழி", "delete expense", "remove expense", "delete last", "delete entry", "remove last"]):
+        if (
+            has_any(["நீக்கு", "அழி", "delete expense", "remove expense", "delete last", "delete entry", "remove last"])
+            or (
+                has_any(["delete", "remove"])
+                and (has_any(["செலவு", "பதிவ", "expense", "expenses", "entry", "last"]) or _match_item_and_category(text)[0] is not None)
+            )
+        ):
             args: Dict[str, Any] = {}
             id_m = re.search(r'(?:#|id\s*|எண்\s*)(\d+)', t, re.I)
             if id_m:
@@ -1169,22 +1175,22 @@ async def extract_intent_with_llm(
     is_available, _ = await check_ollama_status()
     if is_available:
         try:
-            tools_schema = registry.get_llm_tools_schema()
+            compact_tools = [
+                {
+                    "name": t.name,
+                    "description": t.description[:100],
+                    "params": [p.name for p in t.parameters],
+                }
+                for t in registry.get_all_tools()
+            ]
             system_prompt = (
-                "You are the NLU intent and parameter parser for Vivasayi AI, an agricultural voice assistant in Tamil Nadu.\n"
-                "Your ONLY job is to identify the user's intent and extract tool parameters from their utterance.\n"
-                "You must NOT execute the tool or invent the answer yourself.\n"
-                "Respond ONLY with a valid JSON object matching this schema:\n"
-                "{\n"
-                '  "intent": "<tool_name_or_unknown>",\n'
-                '  "tool_name": "<tool_name_or_null>",\n'
-                '  "arguments": { ... }\n'
-                "}\n\n"
-                f"Available tools:\n{json.dumps(tools_schema, indent=2)}\n\n"
-                f"Context: last_crop='{context.last_crop}', last_district='{context.last_district}'"
+                "You are the NLU intent and parameter parser for Vivasayi AI in Tamil Nadu.\n"
+                "Respond ONLY with JSON: {\"intent\": \"<tool>\", \"tool_name\": \"<tool_or_null>\", \"arguments\": {...}}.\n"
+                f"Tools: {json.dumps(compact_tools)}\n"
+                f"Context: last_crop={context.last_crop}, last_district={context.last_district}"
             )
 
-            prompt = f"User speech transcript: '{text}'"
+            prompt = f"User utterance: '{text}'"
 
             async with httpx.AsyncClient(timeout=LLM_TIMEOUT) as client:
                 resp = await client.post(
@@ -1196,8 +1202,9 @@ async def extract_intent_with_llm(
                             {"role": "user", "content": prompt},
                         ],
                         "stream": False,
+                        "think": False,
                         "format": "json",
-                        "options": {"temperature": 0.1, "num_predict": 128},
+                        "options": {"temperature": 0.1, "num_ctx": 2048, "num_predict": 96},
                     },
                 )
 
@@ -1216,7 +1223,7 @@ async def extract_intent_with_llm(
                             raw_response=content,
                         )
         except Exception as e:
-            logger.warning(f"Ollama inference notice ({e}). Falling back to SemanticRuleExtractor.")
+            logger.warning(f"Ollama inference notice ({type(e).__name__}: {e}). Falling back to SemanticRuleExtractor.")
 
     # 3. Resilient Zero-Config Rule Fallback
     logger.info("Using SemanticRuleExtractor (Zero-Config Fallback)")

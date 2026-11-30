@@ -1,6 +1,6 @@
 import React, { useRef, useEffect } from 'react';
 
-export default function Transcript({ partial = '', final_text = '', assistantText = '', state = 'idle' }) {
+export default function Transcript({ partial = '', final_text = '', assistantText = '', state = 'idle', isActivated = false }) {
   const containerRef = useRef(null);
 
   useEffect(() => {
@@ -51,10 +51,12 @@ export default function Transcript({ partial = '', final_text = '', assistantTex
       )}
 
       {!hasContent && (
-        <p className="text-agri-green-800/80 text-base text-center py-2 font-medium">
-          {state === 'listening'
-            ? 'உங்கள் குரலுக்காக காத்திருக்கிறேன்... Listening for your voice...'
-            : 'இயக்கப்பட்டது. தமிழ் அல்லது ஆங்கிலத்தில் பேசுங்கள்.'}
+        <p className="text-agri-green-800/80 text-sm sm:text-base text-center py-2 font-medium break-words">
+          {!isActivated
+            ? 'தொடங்க மேலே உள்ள மைக்ரோஃபோன் வட்டத்தை ஒருமுறை தொடவும் • Tap the Voice Orb once to activate.'
+            : state === 'listening'
+              ? 'உங்கள் குரலுக்காக காத்திருக்கிறேன்... Listening for your voice...'
+              : 'செயலில் உள்ளது. தமிழ், ஆங்கிலம் அல்லது தங்கிலீஷில் பேசுங்கள்.'}
         </p>
       )}
     </div>

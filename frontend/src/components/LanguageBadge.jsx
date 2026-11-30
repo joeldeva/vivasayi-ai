@@ -20,7 +20,7 @@ export default function LanguageBadge({ languages = [], currentLanguage = 'auto'
       </button>
 
       {isOpen && (
-        <div className="absolute top-full mt-2 right-0 bg-agri-green-950 border border-agri-green-600/60 rounded-xl shadow-2xl z-30 min-w-[220px] overflow-hidden">
+        <div className="absolute top-full mt-2 left-0 sm:left-auto sm:right-0 bg-agri-green-950 border border-agri-green-600/60 rounded-xl shadow-2xl z-30 min-w-[220px] max-w-[calc(100vw-2rem)] overflow-hidden">
           {languages.map((lang) => (
             <button
               key={lang.code}

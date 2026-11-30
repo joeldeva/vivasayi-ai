@@ -30,8 +30,8 @@ export default function DashboardNav({
 
   return (
     <section aria-label="Dashboard Navigation and Voice Filters" className="w-full space-y-3">
-      {/* 7-View Navigation Strip */}
-      <nav className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-thin">
+      {/* 7-View Navigation Grid (All 7 visible at once on desktop, zero page overflow on mobile) */}
+      <nav className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 w-full">
         {DASHBOARD_TABS.map((tab) => {
           const isActive = activeView === tab.id;
           return (
@@ -39,24 +39,27 @@ export default function DashboardNav({
               key={tab.id}
               type="button"
               onClick={() => onSelectView?.(tab.id)}
-              className={`group flex items-center gap-2.5 px-4 py-3 rounded-2xl border-2 text-left transition-all shrink-0 focus:outline-none focus-visible:ring-4 focus-visible:ring-agri-green-400 ${
+              className={`group flex items-center gap-2 px-3 py-2.5 rounded-2xl border-2 text-left transition-all min-w-0 focus:outline-none focus-visible:ring-4 focus-visible:ring-agri-green-400 ${
                 isActive
-                  ? 'bg-agri-green-900 text-agri-cream-50 border-agri-green-800 shadow-lg scale-[1.01]'
+                  ? 'bg-agri-green-900 text-agri-cream-50 border-agri-green-800 shadow-lg'
                   : 'bg-agri-cream-100 text-agri-green-950 border-agri-green-700/20 hover:bg-agri-green-50 hover:border-agri-green-600/40'
               }`}
               aria-current={isActive ? 'page' : undefined}
             >
-              <span className="text-2xl leading-none" aria-hidden="true">{tab.icon}</span>
-              <div>
-                <div className="text-sm sm:text-base font-bold leading-tight">
-                  {tab.labelTa} <span className="font-semibold opacity-90">/ {tab.labelEn}</span>
+              <span className="text-xl sm:text-2xl leading-none shrink-0" aria-hidden="true">{tab.icon}</span>
+              <div className="min-w-0">
+                <div className="text-xs sm:text-sm font-bold leading-tight truncate">
+                  {tab.labelTa}
+                </div>
+                <div className="text-xs font-semibold opacity-90 truncate">
+                  {tab.labelEn}
                 </div>
                 <div
-                  className={`text-xs mt-0.5 ${
+                  className={`text-[11px] mt-0.5 truncate ${
                     isActive ? 'text-agri-green-200' : 'text-agri-green-700/80'
                   }`}
                 >
-                  🗣️ {tab.voiceHint}
+                  {tab.voiceHint}
                 </div>
               </div>
             </button>

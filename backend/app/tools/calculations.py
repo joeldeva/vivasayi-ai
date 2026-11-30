@@ -1,6 +1,6 @@
 import logging
 from typing import Dict, Any, Optional
-from .registry import registry, ParameterSchema
+from .registry import registry, ParameterSchema, ToolExecutionResult
 
 logger = logging.getLogger("vivasayi.tools.calculations")
 
@@ -88,7 +88,9 @@ TNAU_FERTILIZER_DATABASE = {
 }
 
 
-def _normalize_crop_name(crop: str) -> str:
+def _normalize_crop_name(crop: str) -> Optional[str]:
+    if not crop:
+        return None
     c = crop.lower().strip()
     if any(k in c for k in ["paddy", "rice", "நெல்", "அரிசி"]):
         return "paddy"
@@ -104,13 +106,54 @@ def _normalize_crop_name(crop: str) -> str:
         return "banana"
     if any(k in c for k in ["onion", "வெங்காயம்"]):
         return "onion"
-    return "paddy"
+    return None
 
 
-def calculate_fertilizer(crop: str, acreage: float, soil_type: str = "normal") -> Dict[str, Any]:
-    """Calculate TNAU recommended fertilizer dosages for given crop and acreage."""
+def _validate_calc_inputs(tool_name: str, crop: str, acreage: float) -> Optional[ToolExecutionResult]:
     crop_key = _normalize_crop_name(crop)
-    info = TNAU_FERTILIZER_DATABASE.get(crop_key, TNAU_FERTILIZER_DATABASE["paddy"])
+    if not crop_key:
+        supported = ", ".join(TNAU_FERTILIZER_DATABASE.keys())
+        return ToolExecutionResult(
+            tool_name=tool_name,
+            category="calculation",
+            success=False,
+            status="needs_clarification",
+            error=f"Unsupported crop for calculation: {crop}",
+            spoken_text_ta=f"'{crop}' பயிருக்கு TNAU கணக்கீட்டுத் தரவு இன்னும் சேர்க்கப்படவில்லை. நெல், தக்காளி, மஞ்சள், கரும்பு, பருத்தி, வாழை, வெங்காயம் ஆகியவற்றுக்குக் கணக்கிடலாம்.",
+            spoken_text_en=f"TNAU calculation standards are not available for '{crop}'. Supported crops: {supported}.",
+            ui_card={
+                "type": "clarification",
+                "title": "பயிர் விவரம் தேவை (Unsupported Crop)",
+                "badge": "CALCULATION",
+                "data": {"missing_parameter": "crop", "prompt": f"Supported crops: {supported}"},
+            },
+        )
+    if acreage is None or float(acreage) <= 0:
+        return ToolExecutionResult(
+            tool_name=tool_name,
+            category="calculation",
+            success=False,
+            status="needs_clarification",
+            error="Invalid acreage <= 0",
+            spoken_text_ta="நிலத்தின் அளவு பூஜ்ஜியத்தை விட அதிகமாக (எ.கா. 1 அல்லது 2.5 ஏக்கர்) இருக்க வேண்டும்.",
+            spoken_text_en="Please specify a valid farm acreage greater than zero.",
+            ui_card={
+                "type": "clarification",
+                "title": "ஏக்கர் அளவு தேவை (Valid Acreage Required)",
+                "badge": "CALCULATION",
+                "data": {"missing_parameter": "acreage", "prompt": "Please specify a positive acreage (> 0)."},
+            },
+        )
+    return None
+
+
+def calculate_fertilizer(crop: str, acreage: float, soil_type: str = "normal") -> Any:
+    """Calculate TNAU recommended fertilizer dosages for given crop and acreage."""
+    invalid = _validate_calc_inputs("calculate_fertilizer", crop, acreage)
+    if invalid:
+        return invalid
+    crop_key = _normalize_crop_name(crop)
+    info = TNAU_FERTILIZER_DATABASE[crop_key]
 
     total_urea = round(info["urea_kg"] * acreage, 1)
     total_dap = round(info["dap_kg"] * acreage, 1)
@@ -147,10 +190,13 @@ def calculate_fertilizer(crop: str, acreage: float, soil_type: str = "normal") -
     }
 
 
-def calculate_yield_estimate(crop: str, acreage: float, farming_type: str = "conventional") -> Dict[str, Any]:
+def calculate_yield_estimate(crop: str, acreage: float, farming_type: str = "conventional") -> Any:
     """Estimate expected harvest yield for crop and acreage."""
+    invalid = _validate_calc_inputs("calculate_yield_estimate", crop, acreage)
+    if invalid:
+        return invalid
     crop_key = _normalize_crop_name(crop)
-    info = TNAU_FERTILIZER_DATABASE.get(crop_key, TNAU_FERTILIZER_DATABASE["paddy"])
+    info = TNAU_FERTILIZER_DATABASE[crop_key]
 
     crop_name_ta = info["name_ta"]
     crop_name_en = info["name_en"]
@@ -194,10 +240,14 @@ def calculate_yield_estimate(crop: str, acreage: float, farming_type: str = "con
     }
 
 
-def calculate_water_requirement(crop: str, acreage: float, pump_hp: int = 5) -> Dict[str, Any]:
+def calculate_water_requirement(crop: str, acreage: float, pump_hp: int = 5) -> Any:
     """Calculate daily irrigation water requirement and required pumping hours."""
+    invalid = _validate_calc_inputs("calculate_water_requirement", crop, acreage)
+    if invalid:
+        return invalid
     crop_key = _normalize_crop_name(crop)
-    info = TNAU_FERTILIZER_DATABASE.get(crop_key, TNAU_FERTILIZER_DATABASE["paddy"])
+    info = TNAU_FERTILIZER_DATABASE[crop_key]
+    pump_hp = max(1, int(pump_hp or 5))
 
     daily_liters = info.get("water_liters_day", 20000) * acreage
     # 5HP pump yields ~ 25,000 to 30,000 liters per hour

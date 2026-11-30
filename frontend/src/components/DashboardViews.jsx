@@ -167,8 +167,8 @@ export default function DashboardViews({
             <KpiTile
               labelTa="விற்பனை வருவாய்"
               labelEn="Booked Sales"
-              value={formatInr(revSummary.total_revenue)}
-              subtext={`Cash in: ${formatInr(revSummary.total_received)}`}
+              value={formatInr(realized.total_booked_revenue ?? revSummary.total_revenue)}
+              subtext={`Cash in: ${formatInr(realized.total_realized_cash_received ?? revSummary.total_received)}`}
               tone="green"
             />
             <KpiTile

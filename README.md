@@ -94,7 +94,7 @@ WISPR/
 │   │   └── index.css
 │   ├── Dockerfile
 │   └── nginx.conf
-├── tests/                                   # 38 automated backend/NLU/RAG/tool unit tests
+├── tests/                                   # 41 automated backend/NLU/RAG/tool/E2E tests
 ├── ARCHITECTURE.md                          # Detailed architecture & data flow documentation
 ├── DEMO_SCRIPT.md                           # Step-by-step Tamil/Tanglish/English walkthrough
 ├── PROGRESS.md                              # Verification checklist & engineering log
@@ -108,7 +108,7 @@ WISPR/
 ## 🧪 Running Automated Tests
 
 ```bash
-# Backend + NLU + Tool + RAG + Dashboard test suite (38 tests)
+# Backend + NLU + Tool + RAG + Dashboard + E2E test suite (41 tests)
 python -m unittest discover -s tests -v
 
 # Frontend production build verification

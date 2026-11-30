@@ -64,19 +64,19 @@ export default function App() {
   const savedLocation = savedProfile?.location_name || savedProfile?.district;
 
   return (
-    <div className="min-h-screen bg-agri-cream-50 text-agri-green-950 flex flex-col">
+    <div className="min-h-screen w-full max-w-full bg-agri-cream-50 text-agri-green-950 flex flex-col overflow-x-hidden">
       {/* Forest-Green Header + Always-Visible Voice Control Dock */}
-      <header className="bg-gradient-to-br from-agri-green-950 via-agri-green-900 to-agri-green-800 text-agri-cream-50 border-b-4 border-agri-green-700 shadow-lg">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 space-y-4">
+      <header className="w-full max-w-full overflow-x-hidden bg-gradient-to-br from-agri-green-950 via-agri-green-900 to-agri-green-800 text-agri-cream-50 border-b-4 border-agri-green-700 shadow-lg">
+        <div className="w-full max-w-7xl mx-auto px-3 sm:px-6 py-4 space-y-4">
           {/* Top Branding & Honest Provider Status Row */}
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <span className="text-3xl sm:text-4xl" aria-hidden="true">🌾</span>
-              <div>
-                <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-agri-cream-50">
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="text-3xl sm:text-4xl shrink-0" aria-hidden="true">🌾</span>
+              <div className="min-w-0">
+                <h1 className="text-xl sm:text-3xl font-extrabold tracking-tight text-agri-cream-50 break-words">
                   விவசாயி AI • Vivasayi Dashboard
                 </h1>
-                <p className="text-sm text-agri-green-200 font-medium">
+                <p className="text-xs sm:text-sm text-agri-green-200 font-medium break-words">
                   Voice-First Farm Intelligence (Tamil • English • Tanglish)
                   {savedLocation ? ` • 📍 ${savedLocation}` : ''}
                 </p>
@@ -93,10 +93,10 @@ export default function App() {
           </div>
 
           {/* Honest Provider & Key Status Bar */}
-          <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm">
-            <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-agri-green-950/70 border border-agri-green-600/50 text-agri-cream-100 font-semibold">
+          <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm max-w-full">
+            <span className="inline-flex flex-wrap items-center gap-2 px-3 py-1 rounded-2xl sm:rounded-full bg-agri-green-950/70 border border-agri-green-600/50 text-agri-cream-100 font-semibold max-w-full break-words">
               <span
-                className={`w-2 h-2 rounded-full ${
+                className={`w-2 h-2 rounded-full shrink-0 ${
                   activeStt === 'faster-whisper'
                     ? 'bg-emerald-400'
                     : activeStt === 'wispr'
@@ -104,44 +104,46 @@ export default function App() {
                       : 'bg-amber-400'
                 }`}
               />
-              STT: {sttLabel}
-              {isLocalDiscovered ? ' (Cached)' : ''}
+              <span className="break-words min-w-0">
+                STT: {sttLabel}
+                {isLocalDiscovered ? ' (Cached)' : ''}
+              </span>
             </span>
 
-            <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-agri-green-950/70 border border-agri-green-600/50 text-agri-cream-100 font-semibold">
-              <span className={`w-2 h-2 rounded-full ${detectedTamilVoice ? 'bg-emerald-400' : 'bg-amber-300'}`} />
-              TTS: {detectedTamilVoice ? `Tamil (${detectedTamilVoice.name})` : ttsEngineLabel}
+            <span className="inline-flex flex-wrap items-center gap-2 px-3 py-1 rounded-2xl sm:rounded-full bg-agri-green-950/70 border border-agri-green-600/50 text-agri-cream-100 font-semibold max-w-full break-words">
+              <span className={`w-2 h-2 rounded-full shrink-0 ${detectedTamilVoice ? 'bg-emerald-400' : 'bg-amber-300'}`} />
+              <span className="break-words min-w-0">TTS: {detectedTamilVoice ? `Tamil (${detectedTamilVoice.name})` : ttsEngineLabel}</span>
             </span>
 
             {providerInfo?.nlu && (
-              <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-agri-green-950/70 border border-emerald-500/40 text-emerald-200 font-semibold">
-                <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                NLU: {providerInfo.nlu}
+              <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-agri-green-950/70 border border-emerald-500/40 text-emerald-200 font-semibold max-w-full">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
+                <span className="truncate">NLU: {providerInfo.nlu}</span>
               </span>
             )}
 
             {!wisprConfigured && (
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-200 font-semibold">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-200 font-semibold max-w-full">
                 Wispr Flow: Key not set
               </span>
             )}
 
             {dataGovKeyStatus === 'Key not set' && (
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-200 font-semibold">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-200 font-semibold max-w-full">
                 AGMARKNET API: Key not set
               </span>
             )}
           </div>
 
           {/* Voice Control Dock: Orb + Listening/Speaking Indicator + Live Transcript */}
-          <div className="bg-agri-green-950/50 border border-agri-green-700/60 rounded-2xl p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
-            <div className="lg:col-span-5 flex items-center gap-4">
+          <div className="bg-agri-green-950/50 border border-agri-green-700/60 rounded-2xl p-3 sm:p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
+            <div className="lg:col-span-5 flex flex-col sm:flex-row items-center text-center sm:text-left gap-4 min-w-0">
               <VoiceOrb
                 state={isActivated ? state : 'idle'}
                 onClick={handleOrbClick}
                 size={isActivated ? 'md' : 'lg'}
               />
-              <div className="space-y-2 min-w-0">
+              <div className="space-y-2 min-w-0 w-full">
                 <StatusIndicator state={isActivated ? state : 'idle'} isActivated={isActivated} />
                 {!isActivated ? (
                   <p className="text-sm sm:text-base text-agri-cream-200 font-medium leading-snug">
@@ -155,7 +157,7 @@ export default function App() {
               </div>
             </div>
 
-            <div className="lg:col-span-7 space-y-2">
+            <div className="lg:col-span-7 space-y-2 min-w-0 w-full">
               {isActivated && pendingConfirmation && (
                 <div className="bg-amber-400 text-agri-green-950 rounded-xl px-4 py-2.5 text-sm sm:text-base font-extrabold shadow-md animate-pulse">
                   🗣️ வாய்மொழி உறுதிப்படுத்தல் தேவை: &quot;ஆம் / சரி&quot; அல்லது &quot;வேண்டாம்&quot; என்று சொல்லுங்கள்
@@ -167,6 +169,7 @@ export default function App() {
                 final_text={finalTranscript}
                 assistantText={assistantText}
                 state={isActivated ? state : 'idle'}
+                isActivated={isActivated}
               />
 
               {error && (
@@ -180,7 +183,7 @@ export default function App() {
       </header>
 
       {/* Main Warm-Cream Accessible Dashboard Body */}
-      <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+      <main className="flex-1 w-full max-w-7xl mx-auto px-3 sm:px-6 py-5 sm:py-6 space-y-5 min-w-0">
         <DashboardNav
           activeView={activeView}
           filters={viewFilters}
