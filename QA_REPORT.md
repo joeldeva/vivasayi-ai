@@ -7,7 +7,7 @@ Scope: zero-key and configured Docker startup, real audio, AI/tool execution, pe
 
 The application is launchable with one command and remains useful without credentials. The final no-`.env` gate started both containers, served the UI with HTTP 200, exposed all 27 tools, selected cached local Faster-Whisper, and reported Gemini, Wispr, and AGMARKNET as `Key not set`. The configured cloud profile used real Gemini Audio and Gemini NLU credentials without exposing them to the browser.
 
-Automated result: **58/58 backend tests passed**, the Vite production build passed, and Chrome DevTools automation passed at **390×844** and **1440×900** with no horizontal overflow, undersized buttons, or runtime errors. Both browser runs also verified all four language modes, a Hindi UI transition, microphone activation, and the absence of farmer-facing technical diagnostics.
+Automated result: **59/59 backend tests passed**, the Vite production build passed, and Chrome DevTools automation passed at **390×844** and **1440×900** with no horizontal overflow, undersized buttons, or runtime errors. Both browser runs also verified all four language modes, a Hindi UI transition, microphone activation, and the absence of farmer-facing technical diagnostics.
 
 ## 2. Feature-wise results
 
@@ -53,7 +53,7 @@ Automated result: **58/58 backend tests passed**, the Vite production build pass
 
 ## 4. Automated and manual evidence
 
-- `python -m unittest discover -s tests -v`: **58 passed in 31.878 s**, 0 failed, 0 skipped.
+- `python -m unittest discover -s tests -v`: **59 passed in 31.372 s**, 0 failed, 0 skipped.
 - `npm run build`: **39 modules**, JS 351.41 kB (97.82 kB gzip), CSS 32.28 kB (6.40 kB gzip).
 - `python scripts/browser_qa.py`: 390×844 and 1440×900 passed; seven tabs, four language modes, Hindi UI, hidden diagnostics, microphone activation, overflow, 44 px targets, and browser errors checked.
 - No-key Docker gate: `backend,frontend` running; health `ok`; Faster-Whisper active; all missing keys `Key not set`; UI 200.

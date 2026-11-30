@@ -103,7 +103,7 @@ WISPR/
 │   ├── Dockerfile
 │   └── nginx.conf
 ├── scripts/browser_qa.py                    # Chrome DevTools mobile/desktop smoke automation
-├── tests/                                   # 58 automated backend/Gemini/NLU/RAG/security/E2E tests
+├── tests/                                   # 59 automated backend/Gemini/NLU/RAG/security/E2E tests
 ├── ARCHITECTURE.md                          # Detailed architecture & data flow documentation
 ├── DEMO_SCRIPT.md                           # Step-by-step Tamil/Tanglish/English walkthrough
 ├── DEPLOYMENT.md                            # Public deployment, cloud profile & ops documentation
@@ -119,7 +119,7 @@ WISPR/
 ## 🧪 Running Automated Tests
 
 ```bash
-# Backend + Gemini + NLU + Tool + RAG + security + Dashboard + E2E suite (58 tests)
+# Backend + Gemini + NLU + Tool + RAG + security + Dashboard + E2E suite (59 tests)
 python -m unittest discover -s tests -v
 
 # Lightweight cloud Docker profile build & startup (no local Whisper/Ollama required)

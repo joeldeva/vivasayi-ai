@@ -22,7 +22,7 @@ from app.llm_engine import (  # noqa: E402
     extract_intent_with_llm,
     synthesize_grounded_spoken_response,
 )
-from app.main import app, execute_farmer_command, resolve_stt_provider  # noqa: E402
+from app.main import app, execute_farmer_command, lifespan, resolve_stt_provider  # noqa: E402
 from app.tools.registry import registry, ToolExecutionResult  # noqa: E402
 
 
@@ -73,6 +73,19 @@ class TestGeminiIntegration(unittest.TestCase):
                     self.assertEqual(c["gemini_key_status"], "Key not set")
                     self.assertIn("gemini_stt_model", c)
                     self.assertGreaterEqual(len(c["tools"]), 27)
+
+        asyncio.run(scenario())
+
+    def test_01b_empty_whisper_cache_never_blocks_application_startup(self):
+        async def scenario():
+            with patch.object(whisper_engine, "is_available", return_value=True), \
+                 patch.object(whisper_engine, "discover_local_model", return_value=("tiny", False)), \
+                 patch.object(whisper_engine, "get_whisper_model") as load_model, \
+                 patch("app.main.db.init_db"), \
+                 patch("app.main.init_fts_index"):
+                async with lifespan(app):
+                    pass
+                load_model.assert_not_called()
 
         asyncio.run(scenario())
 

@@ -150,13 +150,18 @@ async def lifespan(app: FastAPI):
     db.init_db()
     init_fts_index()
 
-    # Pre-warm or discover whisper engine in background
+    # Pre-warm only a model that is already cached. A first-run download must
+    # never block HTTP health or the farmer UI when the cache volume is empty.
     if whisper_engine.is_available():
-        try:
-            whisper_engine.get_whisper_model()
-            logger.info("Faster-whisper engine pre-warmed successfully")
-        except Exception as e:
-            logger.warning(f"Whisper pre-warm notice: {e}")
+        _, is_local_model = whisper_engine.discover_local_model()
+        if is_local_model:
+            try:
+                whisper_engine.get_whisper_model()
+                logger.info("Faster-whisper cached model pre-warmed successfully")
+            except Exception as e:
+                logger.warning(f"Whisper pre-warm notice: {e}")
+        else:
+            logger.info("No cached Faster-Whisper model found; download deferred until first voice use")
 
     active_id, active_label, _ = resolve_stt_provider()
     gem_status = gemini_service.get_gemini_status()
