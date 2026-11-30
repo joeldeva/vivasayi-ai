@@ -19,6 +19,7 @@ export default function AgriculturalCard({ card, pendingConfirmation = false }) 
           {type === 'crop_advisory_rag' && '🔬'}
           {type === 'financial_transaction' && '💰'}
           {type === 'expense_ledger' && '🧾'}
+          {type === 'revenue_ledger' && '💵'}
           {type === 'confirmation_request' && '⚠️'}
           {type === 'financial_summary' && '📊'}
           {type === 'clarification' && '❓'}
@@ -578,6 +579,26 @@ export default function AgriculturalCard({ card, pendingConfirmation = false }) 
                 🗣️ வாய்மொழியாக உறுதிப்படுத்தவும்: <span className="underline">"ஆம் / சரி"</span> அல்லது <span className="underline">"வேண்டாம் / ரத்து"</span>
               </div>
             </div>
+          ) : data.is_sale ? (
+            <div className="bg-amber-500/10 border border-amber-500/30 p-3 rounded-xl space-y-2">
+              <div className="flex items-center justify-between text-[11px] text-amber-200 font-bold">
+                <span>⚠️ விற்பனை உறுதிப்படுத்தல் ({data.crop})</span>
+                <span className="text-[10px] font-mono bg-amber-950/60 px-1.5 py-0.5 rounded">
+                  📅 {data.sale_date}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 text-[10px] bg-amber-950/40 p-2 rounded-lg">
+                <div><span className="text-amber-200/70">வாங்குபவர்:</span> <span className="font-semibold text-agri-cream-100">{data.buyer}</span></div>
+                <div><span className="text-amber-200/70">அளவு:</span> <span className="font-semibold text-agri-cream-100">{data.quantity_display}</span></div>
+                <div><span className="text-amber-200/70">அலகு விலை:</span> <span className="font-semibold text-agri-cream-100">₹{Number(data.unit_price)?.toLocaleString()}</span></div>
+                <div><span className="text-amber-200/70">மொத்த தொகை:</span> <span className="font-bold text-amber-200">₹{Number(data.total_amount)?.toLocaleString()}</span></div>
+                <div><span className="text-emerald-300">பெற்றது:</span> <span className="font-bold text-emerald-200">₹{Number(data.received_amount)?.toLocaleString()}</span></div>
+                <div><span className="text-red-300">பாக்கி:</span> <span className="font-bold text-red-200">₹{Number(data.outstanding_balance)?.toLocaleString()}</span></div>
+              </div>
+              <div className="pt-1 border-t border-amber-500/20 text-[11px] font-semibold text-amber-300">
+                🗣️ வாய்மொழியாக உறுதிப்படுத்தவும்: <span className="underline">"ஆம் / சரி"</span> அல்லது <span className="underline">"வேண்டாம் / ரத்து"</span>
+              </div>
+            </div>
           ) : (
             <div className="bg-amber-500/10 border border-amber-500/30 p-3 rounded-xl space-y-1.5">
               <div className="text-[11px] text-amber-200 font-bold flex items-center gap-1.5">
@@ -620,6 +641,126 @@ export default function AgriculturalCard({ card, pendingConfirmation = false }) 
               ID #{data.id}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Sales Revenue Table & Payment Summary Card */}
+      {type === 'revenue_ledger' && (
+        <div className="space-y-2.5 text-xs">
+          {data.action_note_ta && (
+            <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-2.5 py-1.5 text-[11px] text-emerald-200">
+              {data.action_note_ta}
+            </div>
+          )}
+
+          {/* Active Filters */}
+          {data.filters && Object.values(data.filters).some(Boolean) && (
+            <div className="flex flex-wrap gap-1 text-[9px]">
+              {data.filters.crop && <span className="px-2 py-0.5 rounded-full bg-agri-green-800/80 text-agri-green-200">🌾 {data.filters.crop}</span>}
+              {data.filters.buyer && <span className="px-2 py-0.5 rounded-full bg-agri-green-800/80 text-amber-200">🤝 {data.filters.buyer}</span>}
+              {data.filters.status && <span className="px-2 py-0.5 rounded-full bg-red-900/60 text-red-200">⏳ {data.filters.status}</span>}
+              {data.filters.date_from && <span className="px-2 py-0.5 rounded-full bg-agri-green-800/80 text-agri-cream-200">📅 {data.filters.date_from}</span>}
+            </div>
+          )}
+
+          {/* Payment Summary Boxes */}
+          {data.payment_summary && (
+            <div className="grid grid-cols-3 gap-2">
+              <div className="bg-agri-green-900/60 border border-agri-green-700/40 p-2 rounded-xl text-center">
+                <div className="text-[9px] uppercase text-agri-green-300">மொத்த வருவாய்</div>
+                <div className="text-sm font-bold text-amber-200 mt-0.5">
+                  ₹{Math.round(data.payment_summary.total_revenue || 0)?.toLocaleString()}
+                </div>
+                <div className="text-[9px] text-agri-green-300/80">{data.payment_summary.sale_count} விற்பனைகள்</div>
+              </div>
+              <div className="bg-agri-green-900/60 border border-emerald-700/40 p-2 rounded-xl text-center">
+                <div className="text-[9px] uppercase text-emerald-300">பெற்ற தொகை</div>
+                <div className="text-sm font-bold text-emerald-300 mt-0.5">
+                  ₹{Math.round(data.payment_summary.total_received || 0)?.toLocaleString()}
+                </div>
+                <div className="text-[9px] text-emerald-200/80">{data.payment_summary.collection_rate_pct}% வசூல்</div>
+              </div>
+              <div className="bg-agri-green-900/60 border border-amber-700/40 p-2 rounded-xl text-center">
+                <div className="text-[9px] uppercase text-red-300">நிலுவை பாக்கி</div>
+                <div className="text-sm font-bold text-red-300 mt-0.5">
+                  ₹{Math.round(data.payment_summary.total_outstanding || 0)?.toLocaleString()}
+                </div>
+                <div className="text-[9px] text-amber-200/80">
+                  {(data.payment_summary.partial_count || 0) + (data.payment_summary.unpaid_count || 0)} நிலுவை
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Revenue Table */}
+          {data.rows && data.rows.length > 0 ? (
+            <div className="bg-agri-green-900/40 border border-agri-green-700/40 rounded-xl overflow-hidden">
+              <div className="px-2.5 py-1.5 bg-agri-green-950/60 border-b border-agri-green-700/40 flex items-center justify-between text-[10px]">
+                <span className="font-bold uppercase text-agri-cream-100 tracking-wider">
+                  💵 விற்பனை வருவாய் அட்டவணை (Revenue Table)
+                </span>
+                <span className="text-agri-green-300">{data.rows.length} பதிவுகள்</span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-[10px]">
+                  <thead>
+                    <tr className="bg-agri-green-950/40 text-agri-green-300 border-b border-agri-green-800/60">
+                      <th className="py-1.5 px-2">#</th>
+                      <th className="py-1.5 px-2">தேதி / பயிர்</th>
+                      <th className="py-1.5 px-2">வியாபாரி</th>
+                      <th className="py-1.5 px-2 text-right">மொத்தம்</th>
+                      <th className="py-1.5 px-2 text-right">பெற்றது / பாக்கி</th>
+                      <th className="py-1.5 px-2 text-center">நிலை</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-agri-green-800/40">
+                    {data.rows.map((row) => {
+                      const isHighlighted = data.highlight_ids && data.highlight_ids.includes(row.id);
+                      return (
+                        <tr
+                          key={row.id}
+                          className={isHighlighted ? 'bg-emerald-900/35 text-emerald-100' : 'text-agri-cream-200'}
+                        >
+                          <td className="py-1.5 px-2 font-mono text-[9px] text-agri-green-300">#{row.id}</td>
+                          <td className="py-1.5 px-2">
+                            <div className="font-semibold capitalize">{row.crop} ({row.quantity_display})</div>
+                            <div className="text-[9px] text-agri-green-300/80">{row.sale_date} • ₹{row.unit_price}/unit</div>
+                          </td>
+                          <td className="py-1.5 px-2 text-[10px]">{row.buyer}</td>
+                          <td className="py-1.5 px-2 text-right font-bold text-amber-200 whitespace-nowrap">
+                            ₹{Number(row.total_amount)?.toLocaleString()}
+                          </td>
+                          <td className="py-1.5 px-2 text-right whitespace-nowrap">
+                            <div className="text-emerald-300">₹{Number(row.received_amount)?.toLocaleString()}</div>
+                            {row.outstanding_balance > 0 && (
+                              <div className="text-[9px] text-red-300 font-semibold">பாக்கி ₹{Number(row.outstanding_balance)?.toLocaleString()}</div>
+                            )}
+                          </td>
+                          <td className="py-1.5 px-2 text-center">
+                            <span
+                              className={`text-[8px] font-bold px-1.5 py-0.5 rounded uppercase ${
+                                row.payment_status === 'paid'
+                                  ? 'bg-emerald-500/20 text-emerald-300'
+                                  : row.payment_status === 'partial'
+                                  ? 'bg-amber-500/20 text-amber-300'
+                                  : 'bg-red-500/20 text-red-300'
+                              }`}
+                            >
+                              {row.payment_status}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : (
+            <div className="bg-agri-green-900/40 border border-agri-green-700/30 rounded-xl p-3 text-center text-[11px] text-agri-cream-200/80">
+              விற்பனை பதிவுகள் எதுவும் இல்லை (No matching sales records)
+            </div>
+          )}
         </div>
       )}
 

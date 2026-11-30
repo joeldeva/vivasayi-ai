@@ -532,20 +532,28 @@ def undo_bookkeeping() -> Any:
 
 
 def get_financial_summary(days: int = 30) -> Dict[str, Any]:
-    """Retrieve financial performance summary and category totals from SQLite."""
-    summary = db.get_financial_summary(days=days)
+    """Retrieve farm financial performance summary and category totals from SQLite (isolated from household)."""
+    summary = db.get_financial_summary(days=days, ledger_scope="farm")
     sales = summary.get("total_sales", 0.0)
+    received = summary.get("total_received", sales)
+    outstanding = summary.get("total_outstanding", 0.0)
     expenses = summary.get("total_expenses", 0.0)
     profit = summary.get("net_profit", 0.0)
 
-    spoken_ta = f"கடந்த {days} நாட்களில் மொத்த விற்பனை ₹{int(round(sales)):,}, மொத்த செலவு ₹{int(round(expenses)):,}. நிகர லாபம் ₹{int(round(profit)):,}."
-    spoken_en = f"In the past {days} days, total sales are ₹{int(round(sales)):,}, expenses ₹{int(round(expenses)):,}, with net profit of ₹{int(round(profit)):,}."
+    bal_ta = f" நிலுவை பாக்கி ₹{int(round(outstanding)):,}." if outstanding > 0 else ""
+    bal_en = f" Outstanding receivable: ₹{int(round(outstanding)):,}." if outstanding > 0 else ""
+
+    spoken_ta = f"பண்ணை கணக்கு ({days} நாட்கள்): மொத்த விற்பனை ₹{int(round(sales)):,} (பெற்றது ₹{int(round(received)):,}), செலவு ₹{int(round(expenses)):,}. நிகர லாபம் ₹{int(round(profit)):,}.{bal_ta}"
+    spoken_en = f"Farm accounts ({days} days): total sales ₹{int(round(sales)):,} (received ₹{int(round(received)):,}), expenses ₹{int(round(expenses)):,}, net profit ₹{int(round(profit)):,}.{bal_en}"
 
     return {
-        "card_title": f"பண்ணை கணக்கு சுருக்கம் ({days} Days Financial Summary)",
-        "card_badge": "FINANCIAL SUMMARY",
+        "card_title": f"பண்ணை கணக்கு சுருக்கம் ({days} Days Farm Summary)",
+        "card_badge": "FARM LEDGER SUMMARY",
         "card_data": {
+            "ledger_scope": "farm",
             "total_sales": sales,
+            "total_received": received,
+            "total_outstanding": outstanding,
             "total_expenses": expenses,
             "net_profit": profit,
             "transaction_count": summary.get("transaction_count", 0),
@@ -555,6 +563,480 @@ def get_financial_summary(days: int = 30) -> Dict[str, Any]:
         "spoken_text_ta": spoken_ta,
         "spoken_text_en": spoken_en,
     }
+
+
+# ==============================================================================
+# Voice-Controlled Farm Sales, Payments & Household Isolation Tools
+# ==============================================================================
+
+def _build_revenue_card(
+    title: str,
+    badge: str,
+    spoken_ta: str,
+    spoken_en: str,
+    revenue_data: Dict[str, Any],
+    highlight_ids: Optional[List[int]] = None,
+    filters: Optional[Dict[str, Any]] = None,
+    action_note_ta: Optional[str] = None,
+    action_note_en: Optional[str] = None,
+) -> Dict[str, Any]:
+    return {
+        "type": "revenue_ledger",
+        "title": title,
+        "badge": badge,
+        "data": {
+            "rows": revenue_data.get("rows", []),
+            "payment_summary": revenue_data.get("payment_summary", {}),
+            "highlight_ids": highlight_ids or [],
+            "filters": filters or {},
+            "action_note_ta": action_note_ta,
+            "action_note_en": action_note_en,
+        },
+    }
+
+
+def record_sale(
+    crop: Optional[str] = None,
+    quantity_value: float = 1.0,
+    quantity_unit: str = "units",
+    unit_price: Optional[float] = None,
+    total_amount: Optional[float] = None,
+    received_amount: Optional[float] = None,
+    buyer: str = "General Buyer",
+    sale_date: Optional[str] = None,
+    notes: Optional[str] = None,
+    confirmed: bool = False,
+) -> Any:
+    """
+    Record a farm crop sale with deterministic total/balance calculation and confirmation read-back.
+    Automatically renders revenue tables and payment summaries upon saving.
+    """
+    if not crop:
+        return ToolExecutionResult(
+            tool_name="record_sale",
+            category="database",
+            success=False,
+            status="needs_clarification",
+            error="Missing crop",
+            spoken_text_ta="எந்த பயிரை விற்பனை செய்தீர்கள் என்று சொல்லுங்கள்?",
+            spoken_text_en="Which crop did you sell?",
+            ui_card={"type": "clarification", "title": "பயிர் விவரம் தேவை", "badge": "SALES", "data": {"missing_parameter": "crop", "prompt": "எந்த பயிரை விற்பனை செய்தீர்கள்?"}},
+        )
+
+    if unit_price is None and total_amount is None:
+        return ToolExecutionResult(
+            tool_name="record_sale",
+            category="database",
+            success=False,
+            status="needs_clarification",
+            error="Missing price",
+            spoken_text_ta=f"{crop} விற்பனை விலை (ஒரு அலகு விலை அல்லது மொத்த தொகை) எவ்வளவு என்று சொல்லுங்கள்?",
+            spoken_text_en=f"What was the unit price or total sale amount for {crop}?",
+            ui_card={"type": "clarification", "title": "விற்பனை விலை தேவை", "badge": "SALES", "data": {"missing_parameter": "price", "prompt": "விற்பனை விலை அல்லது மொத்த தொகை எவ்வளவு?"}},
+        )
+
+    q_val = round(float(quantity_value or 1.0), 2)
+    u_price = round(float(unit_price), 2) if unit_price is not None else round(float(total_amount) / q_val, 2)
+    calc_total = round(q_val * u_price, 2) if unit_price is not None else round(float(total_amount), 2)
+    rec_amt = round(min(calc_total, max(0.0, float(received_amount))), 2) if received_amount is not None else calc_total
+    bal_amt = round(max(0.0, calc_total - rec_amt), 2)
+    s_date = sale_date or db.datetime.now().strftime("%Y-%m-%d")
+    q_disp = f"{int(q_val) if q_val == int(q_val) else q_val} {quantity_unit}".strip()
+
+    if not confirmed:
+        pay_status_ta = "முழு தொகை பெறப்பட்டது" if bal_amt == 0 else ("முழு கடன் / பாக்கி" if rec_amt == 0 else f"பெற்றது ₹{int(round(rec_amt)):,}, பாக்கி ₹{int(round(bal_amt)):,}")
+        pay_status_en = "paid in full" if bal_amt == 0 else ("unpaid credit" if rec_amt == 0 else f"received ₹{int(round(rec_amt)):,}, balance due ₹{int(round(bal_amt)):,}")
+
+        summary_ta = (
+            f"விற்பனை உறுதிப்படுத்தல் ({s_date}): {buyer}-க்கு {q_disp} {crop}, "
+            f"அலகு விலை ₹{int(round(u_price)):,}, மொத்த தொகை ₹{int(round(calc_total)):,}. "
+            f"நிலை: {pay_status_ta}. கணக்கில் பதிவு செய்யட்டுமா? 'ஆம்' அல்லது 'வேண்டாம்' என்று சொல்லுங்கள்."
+        )
+        summary_en = (
+            f"Confirm sale ({s_date}): {q_disp} of {crop} to {buyer} at ₹{int(round(u_price)):,} each, "
+            f"total ₹{int(round(calc_total)):,} ({pay_status_en}). Save this sale? Say 'yes' or 'cancel'."
+        )
+        return ToolExecutionResult(
+            tool_name="record_sale",
+            category="database",
+            success=True,
+            status="needs_confirmation",
+            spoken_text_ta=summary_ta,
+            spoken_text_en=summary_en,
+            pending_action={
+                "tool_name": "record_sale",
+                "arguments": {
+                    "crop": crop,
+                    "quantity_value": q_val,
+                    "quantity_unit": quantity_unit,
+                    "unit_price": u_price,
+                    "total_amount": calc_total,
+                    "received_amount": rec_amt,
+                    "buyer": buyer,
+                    "sale_date": s_date,
+                    "notes": notes,
+                    "confirmed": True,
+                },
+                "summary_ta": summary_ta,
+                "summary_en": summary_en,
+            },
+            ui_card={
+                "type": "confirmation_request",
+                "title": f"விற்பனை உறுதிப்படுத்தல் ({crop})",
+                "badge": "SALE READ-BACK",
+                "data": {
+                    "is_sale": True,
+                    "crop": crop,
+                    "quantity_display": q_disp,
+                    "unit_price": u_price,
+                    "total_amount": calc_total,
+                    "received_amount": rec_amt,
+                    "outstanding_balance": bal_amt,
+                    "buyer": buyer,
+                    "sale_date": s_date,
+                },
+            },
+        )
+
+    res = db.record_sale(
+        crop=crop,
+        quantity_value=q_val,
+        quantity_unit=quantity_unit,
+        unit_price=u_price,
+        total_amount=calc_total,
+        received_amount=rec_amt,
+        buyer=buyer,
+        sale_date=s_date,
+        notes=notes,
+    )
+    sale_row = res["sale"]
+    rev_ledger = db.query_sales_revenue(limit=20)
+    ps = rev_ledger["payment_summary"]
+
+    if res.get("duplicate"):
+        spoken_ta = f"எச்சரிக்கை: {buyer}-க்கான இதே {crop} விற்பனை ஏற்கனவே பதிவு செய்யப்பட்டுள்ளது (Duplicate prevented)."
+        spoken_en = f"Duplicate sale prevented: this {crop} sale to {buyer} on {s_date} is already recorded."
+        badge = "DUPLICATE PREVENTED"
+        highlights = []
+    else:
+        spoken_ta = (
+            f"விற்பனை #{sale_row['id']} பதிவு செய்யப்பட்டது: {buyer}-க்கு {q_disp} {crop} மொத்தம் ₹{int(round(sale_row['total_amount'])):,}. "
+            f"பெற்றது ₹{int(round(sale_row['received_amount'])):,}, நிலுவை பாக்கி ₹{int(round(sale_row['outstanding_balance'])):,}."
+        )
+        spoken_en = (
+            f"Saved sale #{sale_row['id']}: {q_disp} {crop} to {buyer} totaling ₹{int(round(sale_row['total_amount'])):,}. "
+            f"Received ₹{int(round(sale_row['received_amount'])):,}, balance ₹{int(round(sale_row['outstanding_balance'])):,}."
+        )
+        badge = "SALE SAVED"
+        highlights = [sale_row["id"]]
+
+    return ToolExecutionResult(
+        tool_name="record_sale",
+        category="database",
+        success=True,
+        status="success",
+        data={"sale": sale_row, "revenue_ledger": rev_ledger},
+        spoken_text_ta=spoken_ta,
+        spoken_text_en=spoken_en,
+        ui_card=_build_revenue_card(
+            title=f"விற்பனை & வருவாய் பட்டியல் (Sales Revenue: ₹{int(round(ps['total_revenue'])):,})",
+            badge=badge,
+            spoken_ta=spoken_ta,
+            spoken_en=spoken_en,
+            revenue_data=rev_ledger,
+            highlight_ids=highlights,
+            action_note_ta=spoken_ta,
+            action_note_en=spoken_en,
+        ),
+    )
+
+
+def record_sale_payment(
+    payment_amount: float,
+    sale_id: Optional[int] = None,
+    buyer: Optional[str] = None,
+    crop: Optional[str] = None,
+    payment_date: Optional[str] = None,
+    notes: Optional[str] = None,
+) -> Any:
+    """Apply a partial or final payment against an unpaid/partial farm sale."""
+    res = db.record_sale_payment(
+        payment_amount=payment_amount,
+        sale_id=sale_id,
+        buyer=buyer,
+        crop=crop,
+        payment_date=payment_date,
+        notes=notes,
+    )
+    if not res:
+        return ToolExecutionResult(
+            tool_name="record_sale_payment",
+            category="database",
+            success=False,
+            status="error",
+            spoken_text_ta="நிலுவை பாக்கி உள்ள விற்பனை பதிவு எதுவும் கிடைக்கவில்லை.",
+            spoken_text_en="Could not find an open unpaid or partial sale matching your request.",
+        )
+
+    sale = res["sale"]
+    applied = res["applied_payment"]
+    rev_ledger = db.query_sales_revenue(limit=20)
+    status_ta = "முழுவதும் வசூலானது" if sale["outstanding_balance"] == 0 else f"மீதி பாக்கி ₹{int(round(sale['outstanding_balance'])):,}"
+
+    spoken_ta = f"விற்பனை #{sale['id']} ({sale['buyer']}): ₹{int(round(applied)):,} வரவு வைக்கப்பட்டது. {status_ta}."
+    spoken_en = f"Applied ₹{int(round(applied)):,} payment to sale #{sale['id']} ({sale['buyer']}). Remaining balance: ₹{int(round(sale['outstanding_balance'])):,}."
+
+    return ToolExecutionResult(
+        tool_name="record_sale_payment",
+        category="database",
+        success=True,
+        status="success",
+        data={"payment_result": res, "revenue_ledger": rev_ledger},
+        spoken_text_ta=spoken_ta,
+        spoken_text_en=spoken_en,
+        ui_card=_build_revenue_card(
+            title=f"பாக்கி வரவு பதிவு (Payment Recorded: #{sale['id']})",
+            badge="PAYMENT UPDATED",
+            spoken_ta=spoken_ta,
+            spoken_en=spoken_en,
+            revenue_data=rev_ledger,
+            highlight_ids=[sale["id"]],
+            action_note_ta=spoken_ta,
+            action_note_en=spoken_en,
+        ),
+    )
+
+
+def correct_sale(
+    sale_id: Optional[int] = None,
+    buyer_match: Optional[str] = None,
+    crop_match: Optional[str] = None,
+    quantity_value: Optional[float] = None,
+    unit_price: Optional[float] = None,
+    total_amount: Optional[float] = None,
+    received_amount: Optional[float] = None,
+    buyer: Optional[str] = None,
+    sale_date: Optional[str] = None,
+) -> Any:
+    """Correct a farm sale entry and recalculate total, received, and balance deterministically."""
+    res = db.update_sale(
+        sale_id=sale_id,
+        buyer_match=buyer_match,
+        crop_match=crop_match,
+        quantity_value=quantity_value,
+        unit_price=unit_price,
+        total_amount=total_amount,
+        received_amount=received_amount,
+        buyer=buyer,
+        sale_date=sale_date,
+    )
+    if not res:
+        return ToolExecutionResult(
+            tool_name="correct_sale",
+            category="database",
+            success=False,
+            status="error",
+            spoken_text_ta="திருத்தம் செய்ய பொருத்தமான விற்பனை பதிவு கிடைக்கவில்லை.",
+            spoken_text_en="Could not find a matching sale record to update.",
+        )
+
+    upd = res["updated"]
+    rev_ledger = db.query_sales_revenue(limit=20)
+    spoken_ta = (
+        f"விற்பனை #{upd['id']} திருத்தப்பட்டது: {upd['quantity_display']} {upd['crop']}, "
+        f"மொத்தம் ₹{int(round(upd['total_amount'])):,}, பெற்றது ₹{int(round(upd['received_amount'])):,}, பாக்கி ₹{int(round(upd['outstanding_balance'])):,}."
+    )
+    spoken_en = (
+        f"Updated sale #{upd['id']}: {upd['quantity_display']} {upd['crop']}, "
+        f"total ₹{int(round(upd['total_amount'])):,}, received ₹{int(round(upd['received_amount'])):,}, balance ₹{int(round(upd['outstanding_balance'])):,}."
+    )
+
+    return ToolExecutionResult(
+        tool_name="correct_sale",
+        category="database",
+        success=True,
+        status="success",
+        data={"updated": upd, "revenue_ledger": rev_ledger},
+        spoken_text_ta=spoken_ta,
+        spoken_text_en=spoken_en,
+        ui_card=_build_revenue_card(
+            title=f"விற்பனை திருத்தப்பட்டது (#{upd['id']})",
+            badge="SALE CORRECTED",
+            spoken_ta=spoken_ta,
+            spoken_en=spoken_en,
+            revenue_data=rev_ledger,
+            highlight_ids=[upd["id"]],
+            action_note_ta=spoken_ta,
+            action_note_en=spoken_en,
+        ),
+    )
+
+
+def query_sales_revenue(
+    crop: Optional[str] = None,
+    buyer: Optional[str] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+    payment_status_filter: Optional[str] = None,
+    limit: int = 25,
+) -> Any:
+    """Query historical farm sales, unpaid balances, buyer dues, and revenue summaries."""
+    rev_ledger = db.query_sales_revenue(
+        crop=crop,
+        buyer=buyer,
+        date_from=date_from,
+        date_to=date_to,
+        payment_status_filter=payment_status_filter,
+        limit=limit,
+    )
+    ps = rev_ledger["payment_summary"]
+    count = ps["sale_count"]
+
+    if count == 0:
+        spoken_ta = "கேட்ட விவரங்களுக்கு விற்பனை அல்லது பாக்கி பதிவுகள் எதுவும் இல்லை."
+        spoken_en = "No matching sales or outstanding balance records found."
+    elif payment_status_filter == "unpaid_or_partial":
+        spoken_ta = f"{count} நிலுவை விற்பனைகளில் மொத்தம் ₹{int(round(ps['total_outstanding'])):,} பாக்கி வரவேண்டியுள்ளது (மொத்த விற்பனை ₹{int(round(ps['total_revenue'])):,})."
+        spoken_en = f"You have {count} open sale(s) with ₹{int(round(ps['total_outstanding'])):,} outstanding balance out of ₹{int(round(ps['total_revenue'])):,} total revenue."
+    else:
+        spoken_ta = (
+            f"{count} விற்பனைகளில் மொத்த வருவாய் ₹{int(round(ps['total_revenue'])):,}. "
+            f"வசூலான தொகை ₹{int(round(ps['total_received'])):,} ({ps['collection_rate_pct']}%), நிலுவை பாக்கி ₹{int(round(ps['total_outstanding'])):,}."
+        )
+        spoken_en = (
+            f"Across {count} sale(s), total revenue is ₹{int(round(ps['total_revenue'])):,}, "
+            f"received ₹{int(round(ps['total_received'])):,} ({ps['collection_rate_pct']}%), outstanding ₹{int(round(ps['total_outstanding'])):,}."
+        )
+
+    badge = "UNPAID & PARTIAL" if payment_status_filter == "unpaid_or_partial" else f"REVENUE ({count})"
+    return ToolExecutionResult(
+        tool_name="query_sales_revenue",
+        category="database",
+        success=True,
+        status="success",
+        data=rev_ledger,
+        spoken_text_ta=spoken_ta,
+        spoken_text_en=spoken_en,
+        ui_card=_build_revenue_card(
+            title="பண்ணை விற்பனை & வருவாய் பட்டியல் (Revenue Ledger)",
+            badge=badge,
+            spoken_ta=spoken_ta,
+            spoken_en=spoken_en,
+            revenue_data=rev_ledger,
+            filters={
+                "crop": crop,
+                "buyer": buyer,
+                "date_from": date_from,
+                "date_to": date_to,
+                "status": payment_status_filter,
+            },
+        ),
+    )
+
+
+def record_household_expense(
+    item: str,
+    amount: float,
+    category: str = "household",
+    transaction_date: Optional[str] = None,
+    confirmed: bool = False,
+) -> Any:
+    """Record a household/family expense separately from farm finances (ledger_scope='household')."""
+    t_date = transaction_date or db.datetime.now().strftime("%Y-%m-%d")
+    amt = round(float(amount), 2)
+
+    if not confirmed:
+        summary_ta = f"வீட்டுக் கணக்கு உறுதிப்படுத்தல் ({t_date}): {item} ₹{int(round(amt)):,} (பண்ணை கணக்கிலிருந்து தனி). பதிவு செய்யட்டுமா? 'ஆம்' அல்லது 'வேண்டாம்' என்று சொல்லுங்கள்."
+        summary_en = f"Confirm household expense ({t_date}): {item} ₹{int(round(amt)):,} (kept separate from farm accounts). Save? Say 'yes' or 'cancel'."
+        return ToolExecutionResult(
+            tool_name="record_household_expense",
+            category="database",
+            success=True,
+            status="needs_confirmation",
+            spoken_text_ta=summary_ta,
+            spoken_text_en=summary_en,
+            pending_action={
+                "tool_name": "record_household_expense",
+                "arguments": {
+                    "item": item,
+                    "amount": amt,
+                    "category": category,
+                    "transaction_date": t_date,
+                    "confirmed": True,
+                },
+                "summary_ta": summary_ta,
+                "summary_en": summary_en,
+            },
+            ui_card={
+                "type": "confirmation_request",
+                "title": "வீட்டுச் செலவு உறுதிப்படுத்தல் (Household Expense)",
+                "badge": "HOUSEHOLD LEDGER",
+                "data": {"type": "expense", "amount": amt, "crop": f"Household: {item}"},
+            },
+        )
+
+    res = db.record_transaction(
+        tx_type="expense",
+        amount=amt,
+        category=category,
+        item=item,
+        transaction_date=t_date,
+        ledger_scope="household",
+    )
+    ledger = db.query_expenses(ledger_scope="household", limit=15)
+    spoken_ta = f"வீட்டுக் கணக்கில் {item} ₹{int(round(amt)):,} பதிவு செய்யப்பட்டது (மொத்த வீட்டு செலவு ₹{int(round(ledger['total_amount'])):,}). இது பண்ணை கணக்கில் சேர்க்கப்படவில்லை."
+    spoken_en = f"Recorded household expense {item} ₹{int(round(amt)):,} (total household ₹{int(round(ledger['total_amount'])):,}). Farm finances remain separate."
+
+    return ToolExecutionResult(
+        tool_name="record_household_expense",
+        category="database",
+        success=True,
+        status="success",
+        data={"raw": res, "ledger": ledger},
+        spoken_text_ta=spoken_ta,
+        spoken_text_en=spoken_en,
+        ui_card={
+            "type": "expense_ledger",
+            "title": "வீட்டுக் கணக்கு பட்டியல் (Household Ledger)",
+            "badge": "HOUSEHOLD (SEPARATE)",
+            "data": {
+                "rows": ledger["rows"],
+                "total_amount": ledger["total_amount"],
+                "record_count": ledger["record_count"],
+                "category_summary": ledger["category_summary"],
+                "highlight_ids": [res["id"]],
+                "action_note_ta": spoken_ta,
+                "action_note_en": spoken_en,
+            },
+        },
+    )
+
+
+def query_household_finances(limit: int = 20) -> Any:
+    """Retrieve isolated household expenses without mixing with farm accounts."""
+    ledger = db.query_expenses(ledger_scope="household", limit=limit)
+    spoken_ta = f"வீட்டுக் கணக்கு: {ledger['record_count']} பதிவுகளில் மொத்தம் ₹{int(round(ledger['total_amount'])):,} செலவாகியுள்ளது (பண்ணை கணக்கிலிருந்து தனி)."
+    spoken_en = f"Household ledger: {ledger['record_count']} entries totaling ₹{int(round(ledger['total_amount'])):,} (isolated from farm accounts)."
+    return ToolExecutionResult(
+        tool_name="query_household_finances",
+        category="database",
+        success=True,
+        status="success",
+        data=ledger,
+        spoken_text_ta=spoken_ta,
+        spoken_text_en=spoken_en,
+        ui_card={
+            "type": "expense_ledger",
+            "title": "வீட்டுக் கணக்கு பட்டியல் (Household Ledger)",
+            "badge": f"HOUSEHOLD ({ledger['record_count']})",
+            "data": {
+                "rows": ledger["rows"],
+                "total_amount": ledger["total_amount"],
+                "record_count": ledger["record_count"],
+                "category_summary": ledger["category_summary"],
+            },
+        },
+    )
 
 
 def log_farm_activity(activity: str, crop: Optional[str] = None, details: Optional[str] = None) -> Dict[str, Any]:
@@ -774,5 +1256,108 @@ registry.register(
     ],
     handler=get_farm_activities,
     ui_card_type="farm_activity_list",
+    requires_confirmation=False,
+)
+
+registry.register(
+    name="record_sale",
+    category="database",
+    description="Record a farm crop sale with quantity, unit price, buyer, date, received payment, and outstanding balance. Requires confirmation.",
+    parameters=[
+        ParameterSchema(name="crop", type="string", description="Sold crop name", required=False, default=None),
+        ParameterSchema(name="quantity_value", type="number", description="Quantity number", required=False, default=1.0),
+        ParameterSchema(name="quantity_unit", type="string", description="Quantity unit", required=False, default="units"),
+        ParameterSchema(name="unit_price", type="number", description="Price per unit", required=False, default=None),
+        ParameterSchema(name="total_amount", type="number", description="Total sale amount", required=False, default=None),
+        ParameterSchema(name="received_amount", type="number", description="Payment received", required=False, default=None),
+        ParameterSchema(name="buyer", type="string", description="Buyer or trader name", required=False, default="General Buyer"),
+        ParameterSchema(name="sale_date", type="string", description="Date YYYY-MM-DD", required=False, default=None),
+        ParameterSchema(name="notes", type="string", description="Additional notes", required=False, default=None),
+        ParameterSchema(name="confirmed", type="boolean", description="Confirmation flag", required=False, default=False),
+    ],
+    handler=record_sale,
+    ui_card_type="revenue_ledger",
+    requires_confirmation=False,
+)
+
+registry.register(
+    name="record_sale_payment",
+    category="database",
+    description="Record a partial or final payment received towards an open/unpaid farm sale.",
+    parameters=[
+        ParameterSchema(name="payment_amount", type="number", description="Amount received in INR", required=True),
+        ParameterSchema(name="sale_id", type="integer", description="Sale ID", required=False, default=None),
+        ParameterSchema(name="buyer", type="string", description="Buyer name", required=False, default=None),
+        ParameterSchema(name="crop", type="string", description="Crop name", required=False, default=None),
+        ParameterSchema(name="payment_date", type="string", description="Payment date YYYY-MM-DD", required=False, default=None),
+        ParameterSchema(name="notes", type="string", description="Notes", required=False, default=None),
+    ],
+    handler=record_sale_payment,
+    ui_card_type="revenue_ledger",
+    requires_confirmation=False,
+)
+
+registry.register(
+    name="correct_sale",
+    category="database",
+    description="Correct an existing sale's quantity, unit price, total, received amount, buyer, or date.",
+    parameters=[
+        ParameterSchema(name="sale_id", type="integer", description="Sale ID", required=False, default=None),
+        ParameterSchema(name="buyer_match", type="string", description="Buyer name match", required=False, default=None),
+        ParameterSchema(name="crop_match", type="string", description="Crop name match", required=False, default=None),
+        ParameterSchema(name="quantity_value", type="number", description="New quantity", required=False, default=None),
+        ParameterSchema(name="unit_price", type="number", description="New unit price", required=False, default=None),
+        ParameterSchema(name="total_amount", type="number", description="New total amount", required=False, default=None),
+        ParameterSchema(name="received_amount", type="number", description="New received payment", required=False, default=None),
+        ParameterSchema(name="buyer", type="string", description="New buyer name", required=False, default=None),
+        ParameterSchema(name="sale_date", type="string", description="New sale date", required=False, default=None),
+    ],
+    handler=correct_sale,
+    ui_card_type="revenue_ledger",
+    requires_confirmation=False,
+)
+
+registry.register(
+    name="query_sales_revenue",
+    category="database",
+    description="Query historical farm sales, unpaid/partial sales, buyer balances, and revenue summaries.",
+    parameters=[
+        ParameterSchema(name="crop", type="string", description="Filter by crop", required=False, default=None),
+        ParameterSchema(name="buyer", type="string", description="Filter by buyer", required=False, default=None),
+        ParameterSchema(name="date_from", type="string", description="Start date YYYY-MM-DD", required=False, default=None),
+        ParameterSchema(name="date_to", type="string", description="End date YYYY-MM-DD", required=False, default=None),
+        ParameterSchema(name="payment_status_filter", type="string", description="'unpaid_or_partial', 'paid', 'partial', 'unpaid'", required=False, default=None),
+        ParameterSchema(name="limit", type="integer", description="Max rows", required=False, default=25),
+    ],
+    handler=query_sales_revenue,
+    ui_card_type="revenue_ledger",
+    requires_confirmation=False,
+)
+
+registry.register(
+    name="record_household_expense",
+    category="database",
+    description="Record a household/family expense isolated from farm accounts. Requires confirmation.",
+    parameters=[
+        ParameterSchema(name="item", type="string", description="Household expense item", required=True),
+        ParameterSchema(name="amount", type="number", description="Amount in INR", required=True),
+        ParameterSchema(name="category", type="string", description="Category", required=False, default="household"),
+        ParameterSchema(name="transaction_date", type="string", description="Date YYYY-MM-DD", required=False, default=None),
+        ParameterSchema(name="confirmed", type="boolean", description="Confirmation flag", required=False, default=False),
+    ],
+    handler=record_household_expense,
+    ui_card_type="expense_ledger",
+    requires_confirmation=False,
+)
+
+registry.register(
+    name="query_household_finances",
+    category="database",
+    description="View household/family expenses separate from farm finances.",
+    parameters=[
+        ParameterSchema(name="limit", type="integer", description="Max rows", required=False, default=20),
+    ],
+    handler=query_household_finances,
+    ui_card_type="expense_ledger",
     requires_confirmation=False,
 )

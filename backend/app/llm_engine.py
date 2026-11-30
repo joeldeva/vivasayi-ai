@@ -14,6 +14,13 @@ from .tools.expense_parser import (
     extract_crop_from_text,
     _match_item_and_category,
 )
+from .tools.sales_parser import (
+    parse_sale_utterance,
+    extract_buyer_name,
+    extract_quantity,
+    extract_unit_price,
+    is_household_utterance,
+)
 
 logger = logging.getLogger("vivasayi.llm")
 
@@ -400,6 +407,47 @@ class SemanticRuleExtractor:
                 provider="rule_engine",
             )
 
+        # 1D-0. Correct / edit farm sale entry (check before expense edit!)
+        if has_any(["விற்பனை", "sale"]) and has_any(["மாற்று", "மாத்து", "திருத்து", "edit", "correct", "update", "change"]):
+            args = {}
+            id_m = re.search(r'(?:#|id\s*|எண்\s*)(\d+)', t, re.I)
+            if id_m:
+                args["sale_id"] = int(id_m.group(1))
+            else:
+                buyer_m = extract_buyer_name(text)
+                if buyer_m:
+                    args["buyer_match"] = buyer_m
+                crop_m = extract_crop_from_text(text)
+                if crop_m:
+                    args["crop_match"] = crop_m
+
+            q_val, _ = extract_quantity(text)
+            if q_val is not None:
+                args["quantity_value"] = q_val
+
+            up = extract_unit_price(text)
+            if up is not None:
+                args["unit_price"] = up
+
+            amt = _extract_amount(text)
+            if has_any(["பெற்ற", "received", "paid"]):
+                if amt is not None:
+                    args["received_amount"] = amt
+            elif has_any(["விலை", "price", "rate"]) and up is None and amt is not None:
+                args["unit_price"] = amt
+            elif amt is not None and up is None and q_val is None:
+                args["total_amount"] = amt
+
+            if any(k in t for k in ["நேற்று", "நேத்து", "yesterday", "முந்தாநேற்று", "இன்று", "today"]) or re.search(r'\d{1,4}[/-]\d{1,2}[/-]\d{2,4}', text):
+                args["sale_date"] = parse_transaction_date(text)
+
+            return IntentExtractionResult(
+                intent="correct_sale",
+                tool_name="correct_sale",
+                arguments=args,
+                provider="rule_engine",
+            )
+
         # 1D. Correct / edit expense entry
         if has_any(["மாற்று", "மாத்து", "திருத்து", "edit expense", "correct expense", "update expense", "change last", "correct last", "change amount"]):
             args = {}
@@ -429,9 +477,129 @@ class SemanticRuleExtractor:
                 provider="rule_engine",
             )
 
+        # 1E. Household Finance Isolation (strictly separate from farm finances!)
+        if is_household_utterance(text):
+            if has_any(["பட்டியல்", "காட்டு", "எவ்வளவு", "கணக்கு", "show", "list", "summary", "how much", "total", "balance"]):
+                return IntentExtractionResult(
+                    intent="query_household_finances",
+                    tool_name="query_household_finances",
+                    arguments={"limit": 20},
+                    provider="rule_engine",
+                )
+            amt = _extract_amount(text)
+            if amt is not None:
+                item_lbl = "வீட்டு மளிகை / செலவு"
+                if has_any(["மளிகை", "grocery", "groceries"]):
+                    item_lbl = "மளிகை சாமான் (Groceries)"
+                elif has_any(["பள்ளி", "school"]):
+                    item_lbl = "பள்ளி கட்டணம் (School Fee)"
+                elif has_any(["மருத்துவ", "medical"]):
+                    item_lbl = "மருத்துவ செலவு (Medical)"
+                elif has_any(["வாடகை", "rent"]):
+                    item_lbl = "வீட்டு வாடகை (House Rent)"
+                return IntentExtractionResult(
+                    intent="record_household_expense",
+                    tool_name="record_household_expense",
+                    arguments={
+                        "item": item_lbl,
+                        "amount": amt,
+                        "category": "household",
+                        "transaction_date": parse_transaction_date(text),
+                    },
+                    provider="rule_engine",
+                )
+
+        # 1F. Partial / Balance Sale Payment Received (without creating a new sale!)
+        is_payment_collection = (
+            has_any(["பாக்கி பணம்", "பாக்கி தொகை", "வரவேண்டிய பணம்", "பணம் வந்தது", "பணம் தந்தார்", "payment from", "paid towards", "partial payment", "collected balance", "received payment"])
+            and not has_any(["வித்தேன்", "விற்றேன்", "sold"])
+        )
+        if is_payment_collection:
+            amt = _extract_amount(text)
+            if amt is not None:
+                args = {
+                    "payment_amount": amt,
+                    "payment_date": parse_transaction_date(text),
+                }
+                id_m = re.search(r'(?:#|id\s*|எண்\s*)(\d+)', t, re.I)
+                if id_m:
+                    args["sale_id"] = int(id_m.group(1))
+                buyer_m = extract_buyer_name(text)
+                if buyer_m:
+                    args["buyer"] = buyer_m
+                crop_m = extract_crop_from_text(text)
+                if crop_m:
+                    args["crop"] = crop_m
+                return IntentExtractionResult(
+                    intent="record_sale_payment",
+                    tool_name="record_sale_payment",
+                    arguments=args,
+                    provider="rule_engine",
+                )
+
+        # 1G. Unpaid Sales & Historical Revenue Queries
+        is_revenue_query = has_any([
+            "பாக்கி விற்பனை", "நிலுவை பாக்கி", "பணம் வர வேண்டியது", "வர வேண்டிய பணம்",
+            "கடன் விற்பனை", "விற்பனை பட்டியல்", "விற்பனை வரலாறு", "மொத்த வருவாய்",
+            "வருவாய் பட்டியல்", "வருவாய் காட்டு", "யார் பணம் தரணும்",
+            "unpaid sales", "pending payments", "who owes", "outstanding balance",
+            "sales history", "revenue table", "revenue summary", "sales report",
+            "show sales", "list sales",
+        ])
+        if is_revenue_query:
+            args: Dict[str, Any] = {"limit": 25}
+            if has_any(["பாக்கி", "நிலுவை", "வர வேண்டிய", "வரவேண்டிய", "கடன்", "unpaid", "pending", "owes", "outstanding", "due"]):
+                args["payment_status_filter"] = "unpaid_or_partial"
+            crop_m = extract_crop_from_text(text)
+            if crop_m:
+                args["crop"] = crop_m
+            buyer_m = extract_buyer_name(text)
+            if buyer_m:
+                args["buyer"] = buyer_m
+            if has_any(["நேற்று", "நேத்து", "yesterday"]):
+                d_yest = parse_transaction_date("yesterday")
+                args["date_from"] = d_yest
+                args["date_to"] = d_yest
+            elif has_any(["இன்று", "இன்னைக்கு", "today"]):
+                d_today = parse_transaction_date("today")
+                args["date_from"] = d_today
+                args["date_to"] = d_today
+            elif has_any(["இந்த வாரம்", "7 நாட்கள்", "this week", "last 7 days"]):
+                today_dt = datetime.now().date()
+                args["date_from"] = (today_dt - timedelta(days=7)).strftime("%Y-%m-%d")
+                args["date_to"] = today_dt.strftime("%Y-%m-%d")
+
+            return IntentExtractionResult(
+                intent="query_sales_revenue",
+                tool_name="query_sales_revenue",
+                arguments=args,
+                provider="rule_engine",
+            )
+
         # 2. Financial writes (sale or multi-expense bookkeeping) -> requires confirmation!
         # Sale patterns: வித்தேன், விற்றேன், விற்பனை, sold, sale
         if has_any(["வித்தேன்", "விற்றேன்", "விற்பனை", "விற்று", "sold", "sale", "selling"]):
+            parsed_sale = parse_sale_utterance(text, session_crop=context.last_crop)
+            # Use rich sales & revenue tracker whenever unit price, buyer, payment split, or credit is mentioned
+            if parsed_sale["has_rich_details"]:
+                sale_args = {
+                    "crop": parsed_sale["crop"],
+                    "quantity_value": parsed_sale["quantity_value"],
+                    "quantity_unit": parsed_sale["quantity_unit"],
+                    "unit_price": parsed_sale["unit_price"],
+                    "total_amount": parsed_sale["total_amount"],
+                    "received_amount": parsed_sale["received_amount"],
+                    "buyer": parsed_sale["buyer"],
+                    "sale_date": parsed_sale["sale_date"],
+                }
+                return IntentExtractionResult(
+                    intent="record_sale",
+                    tool_name="record_sale",
+                    arguments=sale_args,
+                    provider="rule_engine",
+                )
+
+            # Backward-compatible simple lump-sum sale path
             amount = _extract_amount(text)
             crop = _extract_crop(text, context)
             qty_match = re.search(r'(\d+\s*(?:மூட்டை|bags?|கிலோ|kg|டன்|tons?|குவிண்டால்|quintals?))', text, re.I)
@@ -695,6 +863,12 @@ async def extract_intent_with_llm(
             "correct_expense",
             "delete_expense",
             "undo_bookkeeping",
+            "record_sale",
+            "record_sale_payment",
+            "correct_sale",
+            "query_sales_revenue",
+            "record_household_expense",
+            "query_household_finances",
         )
     ):
         if rule_res.is_confirmation_response or rule_res.tool_name:

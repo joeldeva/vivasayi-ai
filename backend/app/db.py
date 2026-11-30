@@ -54,7 +54,8 @@ def init_db():
                     notes TEXT,
                     batch_id TEXT,
                     dedup_hash TEXT,
-                    is_deleted INTEGER NOT NULL DEFAULT 0
+                    is_deleted INTEGER NOT NULL DEFAULT 0,
+                    ledger_scope TEXT NOT NULL DEFAULT 'farm'
                 )
             """)
             # Safe schema migration for existing persistent volumes
@@ -66,10 +67,43 @@ def init_db():
                 "batch_id": "TEXT",
                 "dedup_hash": "TEXT",
                 "is_deleted": "INTEGER NOT NULL DEFAULT 0",
+                "ledger_scope": "TEXT NOT NULL DEFAULT 'farm'",
             }
             for col_name, col_def in migrations.items():
                 if col_name not in existing_cols:
                     cursor.execute(f"ALTER TABLE financial_transactions ADD COLUMN {col_name} {col_def}")
+
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS sales_records (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    timestamp TEXT NOT NULL,
+                    sale_date TEXT NOT NULL,
+                    crop TEXT NOT NULL,
+                    quantity_value REAL NOT NULL,
+                    quantity_unit TEXT NOT NULL,
+                    quantity_display TEXT NOT NULL,
+                    unit_price REAL NOT NULL,
+                    total_amount REAL NOT NULL,
+                    received_amount REAL NOT NULL DEFAULT 0.0,
+                    outstanding_balance REAL NOT NULL DEFAULT 0.0,
+                    payment_status TEXT NOT NULL DEFAULT 'paid',
+                    buyer TEXT NOT NULL DEFAULT 'General Buyer',
+                    ledger_scope TEXT NOT NULL DEFAULT 'farm',
+                    notes TEXT,
+                    dedup_hash TEXT,
+                    is_deleted INTEGER NOT NULL DEFAULT 0
+                )
+            """)
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS sale_payments (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    sale_id INTEGER NOT NULL,
+                    timestamp TEXT NOT NULL,
+                    payment_date TEXT NOT NULL,
+                    amount REAL NOT NULL,
+                    notes TEXT
+                )
+            """)
 
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS bookkeeping_undo_log (
@@ -190,13 +224,15 @@ def record_transaction(
     item: str = None,
     transaction_date: str = None,
     batch_id: str = None,
+    ledger_scope: str = "farm",
 ) -> dict:
     """Record a single financial transaction (expense or sale) into persistent storage."""
     try:
         now = datetime.utcnow().isoformat()
         tx_date = transaction_date or datetime.now().strftime("%Y-%m-%d")
         item_name = (item or category or "general").strip()
-        dedup_hash = _compute_dedup_hash(tx_date, tx_type, item_name, float(amount), category, crop)
+        scope = (ledger_scope or "farm").lower()
+        dedup_hash = _compute_dedup_hash(tx_date, f"{scope}:{tx_type}", item_name, float(amount), category, crop)
 
         with sqlite3.connect(DB_PATH) as conn:
             conn.row_factory = sqlite3.Row
@@ -204,10 +240,10 @@ def record_transaction(
             cursor.execute(
                 """
                 INSERT INTO financial_transactions
-                (timestamp, transaction_date, type, item, amount, category, crop, quantity, notes, batch_id, dedup_hash, is_deleted)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+                (timestamp, transaction_date, type, item, amount, category, crop, quantity, notes, batch_id, dedup_hash, is_deleted, ledger_scope)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
                 """,
-                (now, tx_date, tx_type.lower(), item_name, float(amount), category, crop, quantity, notes, batch_id, dedup_hash),
+                (now, tx_date, tx_type.lower(), item_name, float(amount), category, crop, quantity, notes, batch_id, dedup_hash, scope),
             )
             tx_id = cursor.lastrowid
             cursor.execute(
@@ -215,7 +251,7 @@ def record_transaction(
                 INSERT INTO bookkeeping_undo_log (timestamp, action_type, description, target_ids_json, previous_state_json, undone)
                 VALUES (?, 'batch_insert', ?, ?, NULL, 0)
                 """,
-                (now, f"Recorded {item_name} ₹{float(amount):,.0f}", json.dumps([tx_id])),
+                (now, f"Recorded ({scope}) {item_name} ₹{float(amount):,.0f}", json.dumps([tx_id])),
             )
             conn.commit()
             return {
@@ -230,6 +266,7 @@ def record_transaction(
                 "quantity": quantity,
                 "notes": notes,
                 "batch_id": batch_id,
+                "ledger_scope": scope,
                 "status": "recorded",
             }
     except Exception as e:
@@ -237,11 +274,11 @@ def record_transaction(
         raise
 
 
-def record_expenses_batch(entries: List[Dict[str, Any]]) -> Dict[str, Any]:
+def record_expenses_batch(entries: List[Dict[str, Any]], ledger_scope: str = "farm") -> Dict[str, Any]:
     """
     Atomically save multiple confirmed expense entries in one SQLite transaction.
     Prevents duplicates against both existing active rows and within the batch itself.
-    Computes exact batch totals in Python/SQLite.
+    Computes exact batch totals in Python/SQLite. Keeps farm and household scopes strictly separate.
     """
     if not entries:
         return {"inserted": [], "duplicates": [], "batch_id": None, "batch_total": 0.0}
@@ -267,8 +304,9 @@ def record_expenses_batch(entries: List[Dict[str, Any]]) -> Dict[str, Any]:
             crop = entry.get("crop")
             quantity = entry.get("quantity")
             notes = entry.get("notes")
+            scope = (entry.get("ledger_scope") or ledger_scope or "farm").lower()
 
-            d_hash = _compute_dedup_hash(tx_date, tx_type, item_name, amount, category, crop)
+            d_hash = _compute_dedup_hash(tx_date, f"{scope}:{tx_type}", item_name, amount, category, crop)
 
             # Duplicate check: within current batch OR already active in DB
             cursor.execute(
@@ -283,6 +321,7 @@ def record_expenses_batch(entries: List[Dict[str, Any]]) -> Dict[str, Any]:
                     "category": category,
                     "crop": crop,
                     "transaction_date": tx_date,
+                    "ledger_scope": scope,
                     "existing_id": existing["id"] if existing else None,
                 })
                 continue
@@ -291,10 +330,10 @@ def record_expenses_batch(entries: List[Dict[str, Any]]) -> Dict[str, Any]:
             cursor.execute(
                 """
                 INSERT INTO financial_transactions
-                (timestamp, transaction_date, type, item, amount, category, crop, quantity, notes, batch_id, dedup_hash, is_deleted)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+                (timestamp, transaction_date, type, item, amount, category, crop, quantity, notes, batch_id, dedup_hash, is_deleted, ledger_scope)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
                 """,
-                (now, tx_date, tx_type, item_name, amount, category, crop, quantity, notes, batch_id, d_hash),
+                (now, tx_date, tx_type, item_name, amount, category, crop, quantity, notes, batch_id, d_hash, scope),
             )
             tx_id = cursor.lastrowid
             inserted.append({
@@ -309,6 +348,7 @@ def record_expenses_batch(entries: List[Dict[str, Any]]) -> Dict[str, Any]:
                 "quantity": quantity,
                 "notes": notes,
                 "batch_id": batch_id,
+                "ledger_scope": scope,
             })
 
         if inserted:
@@ -366,14 +406,16 @@ def query_expenses(
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
     tx_type: Optional[str] = "expense",
+    ledger_scope: str = "farm",
     limit: int = 50,
 ) -> Dict[str, Any]:
     """
-    Search and filter active financial entries with backend-computed totals and category breakdowns.
+    Search and filter active financial entries within an isolated ledger_scope ('farm' vs 'household')
+    with backend-computed totals and category breakdowns.
     """
     try:
-        conditions = ["is_deleted = 0"]
-        params: List[Any] = []
+        conditions = ["is_deleted = 0", "COALESCE(NULLIF(ledger_scope, ''), 'farm') = ?"]
+        params: List[Any] = [(ledger_scope or "farm").lower()]
 
         if tx_type:
             conditions.append("LOWER(type) = ?")
@@ -623,9 +665,13 @@ def undo_last_bookkeeping_action() -> Dict[str, Any]:
         raise
 
 
-def get_financial_summary(days: int = 30) -> dict:
-    """Retrieve financial summary and category breakdown for active records."""
+def get_financial_summary(days: int = 30, ledger_scope: str = "farm") -> dict:
+    """
+    Retrieve financial summary and category breakdown for active records in the specified ledger_scope.
+    Farm finances and household finances are strictly isolated.
+    """
     try:
+        scope = (ledger_scope or "farm").lower()
         with sqlite3.connect(DB_PATH) as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
@@ -633,13 +679,17 @@ def get_financial_summary(days: int = 30) -> dict:
                 """
                 SELECT type, SUM(amount) as total, COUNT(*) as count
                 FROM financial_transactions
-                WHERE is_deleted = 0
+                WHERE is_deleted = 0 AND COALESCE(NULLIF(ledger_scope, ''), 'farm') = ?
                 GROUP BY type
-                """
+                """,
+                (scope,),
             )
             rows = cursor.fetchall()
             summary = {
+                "ledger_scope": scope,
                 "total_sales": 0.0,
+                "total_received": 0.0,
+                "total_outstanding": 0.0,
                 "total_expenses": 0.0,
                 "net_profit": 0.0,
                 "transaction_count": 0,
@@ -649,9 +699,30 @@ def get_financial_summary(days: int = 30) -> dict:
             for row in rows:
                 if row["type"] == "sale":
                     summary["total_sales"] = float(row["total"] or 0.0)
+                    summary["total_received"] += float(row["total"] or 0.0)
                 elif row["type"] == "expense":
                     summary["total_expenses"] = float(row["total"] or 0.0)
                 summary["transaction_count"] += int(row["count"] or 0)
+
+            # Add detailed farm sales from sales_records when summarizing farm scope
+            if scope == "farm":
+                cursor.execute(
+                    """
+                    SELECT COALESCE(SUM(total_amount), 0.0) AS rev,
+                           COALESCE(SUM(received_amount), 0.0) AS rec,
+                           COALESCE(SUM(outstanding_balance), 0.0) AS bal,
+                           COUNT(*) AS cnt
+                    FROM sales_records
+                    WHERE is_deleted = 0 AND ledger_scope = 'farm'
+                    """
+                )
+                s_agg = cursor.fetchone()
+                if s_agg:
+                    summary["total_sales"] = round(summary["total_sales"] + float(s_agg["rev"] or 0.0), 2)
+                    summary["total_received"] = round(summary["total_received"] + float(s_agg["rec"] or 0.0), 2)
+                    summary["total_outstanding"] = round(float(s_agg["bal"] or 0.0), 2)
+                    summary["transaction_count"] += int(s_agg["cnt"] or 0)
+
             summary["net_profit"] = round(summary["total_sales"] - summary["total_expenses"], 2)
 
             cursor.execute(
@@ -660,12 +731,14 @@ def get_financial_summary(days: int = 30) -> dict:
                        COALESCE(NULLIF(transaction_date, ''), SUBSTR(timestamp, 1, 10)) AS transaction_date,
                        type,
                        COALESCE(NULLIF(item, ''), category) AS item,
-                       amount, category, crop, quantity, notes
+                       amount, category, crop, quantity, notes,
+                       COALESCE(NULLIF(ledger_scope, ''), 'farm') AS ledger_scope
                 FROM financial_transactions
-                WHERE is_deleted = 0
+                WHERE is_deleted = 0 AND COALESCE(NULLIF(ledger_scope, ''), 'farm') = ?
                 ORDER BY transaction_date DESC, id DESC
                 LIMIT 10
-                """
+                """,
+                (scope,),
             )
             recent = [dict(r) for r in cursor.fetchall()]
             summary["recent_transactions"] = recent
@@ -674,15 +747,373 @@ def get_financial_summary(days: int = 30) -> dict:
                 """
                 SELECT category, amount
                 FROM financial_transactions
-                WHERE is_deleted = 0 AND type = 'expense'
-                """
+                WHERE is_deleted = 0 AND type = 'expense' AND COALESCE(NULLIF(ledger_scope, ''), 'farm') = ?
+                """,
+                (scope,),
             )
             expense_rows = [dict(r) for r in cursor.fetchall()]
             summary["category_summary"] = _build_category_summary(expense_rows)
             return summary
     except Exception as e:
         logger.warning(f"Failed to fetch financial summary: {e}")
-        return {"total_sales": 0.0, "total_expenses": 0.0, "net_profit": 0.0, "transaction_count": 0, "recent_transactions": [], "category_summary": [], "error": str(e)}
+        return {"ledger_scope": ledger_scope, "total_sales": 0.0, "total_received": 0.0, "total_outstanding": 0.0, "total_expenses": 0.0, "net_profit": 0.0, "transaction_count": 0, "recent_transactions": [], "category_summary": [], "error": str(e)}
+
+
+# ==============================================================================
+# Voice-Controlled Farm Sales & Revenue Tracking (Separate from Household Ledger)
+# ==============================================================================
+
+def _compute_sale_status(total_amount: float, received_amount: float) -> tuple:
+    """Deterministically compute outstanding balance and payment status."""
+    total = round(float(total_amount), 2)
+    received = round(max(0.0, float(received_amount)), 2)
+    if received > total:
+        received = total
+    balance = round(max(0.0, total - received), 2)
+    if balance == 0.0 and total > 0.0:
+        status = "paid"
+    elif received == 0.0:
+        status = "unpaid"
+    else:
+        status = "partial"
+    return received, balance, status
+
+
+def record_sale(
+    crop: str,
+    quantity_value: float,
+    quantity_unit: str,
+    unit_price: float,
+    total_amount: Optional[float] = None,
+    received_amount: float = 0.0,
+    buyer: str = "General Buyer",
+    sale_date: Optional[str] = None,
+    notes: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Record a farm crop sale deterministically in SQLite with duplicate prevention
+    and initial payment logging. Always isolated to ledger_scope='farm'.
+    """
+    now = datetime.utcnow().isoformat()
+    s_date = sale_date or datetime.now().strftime("%Y-%m-%d")
+    q_val = round(float(quantity_value or 1.0), 2)
+    u_price = round(float(unit_price or 0.0), 2)
+
+    if u_price > 0 and q_val > 0:
+        calc_total = round(q_val * u_price, 2)
+    elif total_amount is not None:
+        calc_total = round(float(total_amount), 2)
+        if q_val > 0:
+            u_price = round(calc_total / q_val, 2)
+    else:
+        raise ValueError("Cannot compute sale total without unit_price or total_amount")
+
+    rec_amt, bal_amt, pay_status = _compute_sale_status(calc_total, received_amount)
+    q_disp = f"{int(q_val) if q_val == int(q_val) else q_val} {quantity_unit}".strip()
+    buyer_clean = (buyer or "General Buyer").strip()
+    crop_clean = crop.strip().lower()
+
+    dedup_raw = f"sale|{s_date}|{crop_clean}|{q_val:.2f}|{u_price:.2f}|{calc_total:.2f}|{buyer_clean.lower()}"
+    dedup_hash = hashlib.sha256(dedup_raw.encode("utf-8")).hexdigest()[:24]
+
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT * FROM sales_records WHERE is_deleted = 0 AND dedup_hash = ? LIMIT 1",
+            (dedup_hash,),
+        )
+        existing = cursor.fetchone()
+        if existing:
+            conn.commit()
+            return {"duplicate": True, "sale": dict(existing)}
+
+        cursor.execute(
+            """
+            INSERT INTO sales_records
+            (timestamp, sale_date, crop, quantity_value, quantity_unit, quantity_display,
+             unit_price, total_amount, received_amount, outstanding_balance, payment_status,
+             buyer, ledger_scope, notes, dedup_hash, is_deleted)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'farm', ?, ?, 0)
+            """,
+            (now, s_date, crop_clean, q_val, quantity_unit, q_disp, u_price, calc_total, rec_amt, bal_amt, pay_status, buyer_clean, notes, dedup_hash),
+        )
+        sale_id = cursor.lastrowid
+        if rec_amt > 0:
+            cursor.execute(
+                """
+                INSERT INTO sale_payments (sale_id, timestamp, payment_date, amount, notes)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (sale_id, now, s_date, rec_amt, "Initial payment upon sale"),
+            )
+        conn.commit()
+        cursor.execute("SELECT * FROM sales_records WHERE id = ?", (sale_id,))
+        return {"duplicate": False, "sale": dict(cursor.fetchone())}
+    except Exception as e:
+        conn.rollback()
+        logger.error(f"Failed to record sale: {e}")
+        raise
+    finally:
+        conn.close()
+
+
+def record_sale_payment(
+    payment_amount: float,
+    sale_id: Optional[int] = None,
+    buyer: Optional[str] = None,
+    crop: Optional[str] = None,
+    payment_date: Optional[str] = None,
+    notes: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Apply a partial or full payment to an open sale record atomically."""
+    now = datetime.utcnow().isoformat()
+    p_date = payment_date or datetime.now().strftime("%Y-%m-%d")
+    pay_amt = round(float(payment_amount), 2)
+
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        cursor = conn.cursor()
+
+        target = None
+        if sale_id is not None:
+            cursor.execute("SELECT * FROM sales_records WHERE id = ? AND is_deleted = 0", (int(sale_id),))
+            target = cursor.fetchone()
+        else:
+            conds = ["is_deleted = 0", "outstanding_balance > 0"]
+            params: List[Any] = []
+            if buyer:
+                conds.append("LOWER(buyer) LIKE ?")
+                params.append(f"%{buyer.lower().strip()}%")
+            if crop:
+                conds.append("LOWER(crop) = ?")
+                params.append(crop.lower().strip())
+            sql = f"SELECT * FROM sales_records WHERE {' AND '.join(conds)} ORDER BY sale_date DESC, id DESC LIMIT 1"
+            cursor.execute(sql, params)
+            target = cursor.fetchone()
+
+        if not target:
+            conn.commit()
+            return None
+
+        prev = dict(target)
+        new_received, new_balance, new_status = _compute_sale_status(
+            prev["total_amount"], prev["received_amount"] + pay_amt
+        )
+        applied_amt = round(new_received - prev["received_amount"], 2)
+
+        cursor.execute(
+            """
+            UPDATE sales_records
+            SET received_amount = ?, outstanding_balance = ?, payment_status = ?
+            WHERE id = ?
+            """,
+            (new_received, new_balance, new_status, prev["id"]),
+        )
+        cursor.execute(
+            """
+            INSERT INTO sale_payments (sale_id, timestamp, payment_date, amount, notes)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (prev["id"], now, p_date, applied_amt, notes or f"Payment from {prev['buyer']}"),
+        )
+        conn.commit()
+        cursor.execute("SELECT * FROM sales_records WHERE id = ?", (prev["id"],))
+        return {
+            "sale": dict(cursor.fetchone()),
+            "previous": prev,
+            "applied_payment": applied_amt,
+            "payment_date": p_date,
+        }
+    except Exception as e:
+        conn.rollback()
+        logger.error(f"Failed to record sale payment: {e}")
+        raise
+    finally:
+        conn.close()
+
+
+def update_sale(
+    sale_id: Optional[int] = None,
+    buyer_match: Optional[str] = None,
+    crop_match: Optional[str] = None,
+    quantity_value: Optional[float] = None,
+    unit_price: Optional[float] = None,
+    total_amount: Optional[float] = None,
+    received_amount: Optional[float] = None,
+    buyer: Optional[str] = None,
+    sale_date: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Update a sale record and recalculate totals, balance, and payment status deterministically."""
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        cursor = conn.cursor()
+
+        target = None
+        if sale_id is not None:
+            cursor.execute("SELECT * FROM sales_records WHERE id = ? AND is_deleted = 0", (int(sale_id),))
+            target = cursor.fetchone()
+        else:
+            conds = ["is_deleted = 0"]
+            params: List[Any] = []
+            if buyer_match:
+                conds.append("LOWER(buyer) LIKE ?")
+                params.append(f"%{buyer_match.lower().strip()}%")
+            if crop_match:
+                conds.append("LOWER(crop) = ?")
+                params.append(crop_match.lower().strip())
+            sql = f"SELECT * FROM sales_records WHERE {' AND '.join(conds)} ORDER BY id DESC LIMIT 1"
+            cursor.execute(sql, params)
+            target = cursor.fetchone()
+
+        if not target:
+            conn.commit()
+            return None
+
+        prev = dict(target)
+        new_qty = round(float(quantity_value), 2) if quantity_value is not None else float(prev["quantity_value"])
+        new_up = round(float(unit_price), 2) if unit_price is not None else float(prev["unit_price"])
+
+        if total_amount is not None and unit_price is None and quantity_value is None:
+            new_total = round(float(total_amount), 2)
+            if new_qty > 0:
+                new_up = round(new_total / new_qty, 2)
+        else:
+            new_total = round(new_qty * new_up, 2) if new_up > 0 else float(prev["total_amount"])
+
+        new_rec_input = float(received_amount) if received_amount is not None else float(prev["received_amount"])
+        new_rec, new_bal, new_status = _compute_sale_status(new_total, new_rec_input)
+        new_buyer = buyer.strip() if buyer else prev["buyer"]
+        new_date = sale_date or prev["sale_date"]
+        q_disp = f"{int(new_qty) if new_qty == int(new_qty) else new_qty} {prev['quantity_unit']}".strip()
+
+        cursor.execute(
+            """
+            UPDATE sales_records
+            SET quantity_value = ?, quantity_display = ?, unit_price = ?, total_amount = ?,
+                received_amount = ?, outstanding_balance = ?, payment_status = ?,
+                buyer = ?, sale_date = ?
+            WHERE id = ?
+            """,
+            (new_qty, q_disp, new_up, new_total, new_rec, new_bal, new_status, new_buyer, new_date, prev["id"]),
+        )
+        conn.commit()
+        cursor.execute("SELECT * FROM sales_records WHERE id = ?", (prev["id"],))
+        return {"updated": dict(cursor.fetchone()), "previous": prev}
+    except Exception as e:
+        conn.rollback()
+        logger.error(f"Failed to update sale record: {e}")
+        raise
+    finally:
+        conn.close()
+
+
+def query_sales_revenue(
+    crop: Optional[str] = None,
+    buyer: Optional[str] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+    payment_status_filter: Optional[str] = None,
+    limit: int = 50,
+) -> Dict[str, Any]:
+    """
+    Query farm sales history and compute deterministic revenue & payment summaries.
+    Supports unpaid/partial filtering, buyer search, crop filtering, and date ranges.
+    """
+    try:
+        conditions = ["is_deleted = 0", "ledger_scope = 'farm'"]
+        params: List[Any] = []
+
+        if crop:
+            conditions.append("LOWER(crop) = ?")
+            params.append(crop.lower().strip())
+        if buyer:
+            conditions.append("LOWER(buyer) LIKE ?")
+            params.append(f"%{buyer.lower().strip()}%")
+        if date_from:
+            conditions.append("sale_date >= ?")
+            params.append(date_from)
+        if date_to:
+            conditions.append("sale_date <= ?")
+            params.append(date_to)
+        if payment_status_filter == "unpaid_or_partial":
+            conditions.append("outstanding_balance > 0")
+        elif payment_status_filter in ("paid", "partial", "unpaid"):
+            conditions.append("payment_status = ?")
+            params.append(payment_status_filter)
+
+        where_sql = " AND ".join(conditions)
+
+        with sqlite3.connect(DB_PATH) as conn:
+            conn.row_factory = sqlite3.Row
+            cursor = conn.cursor()
+            cursor.execute(
+                f"""
+                SELECT * FROM sales_records
+                WHERE {where_sql}
+                ORDER BY sale_date DESC, id DESC
+                LIMIT ?
+                """,
+                (*params, limit),
+            )
+            rows = [dict(r) for r in cursor.fetchall()]
+
+            cursor.execute(
+                f"""
+                SELECT
+                    COALESCE(SUM(total_amount), 0.0) AS total_revenue,
+                    COALESCE(SUM(received_amount), 0.0) AS total_received,
+                    COALESCE(SUM(outstanding_balance), 0.0) AS total_outstanding,
+                    COUNT(*) AS sale_count,
+                    SUM(CASE WHEN payment_status = 'paid' THEN 1 ELSE 0 END) AS paid_count,
+                    SUM(CASE WHEN payment_status = 'partial' THEN 1 ELSE 0 END) AS partial_count,
+                    SUM(CASE WHEN payment_status = 'unpaid' THEN 1 ELSE 0 END) AS unpaid_count
+                FROM sales_records
+                WHERE {where_sql}
+                """,
+                params,
+            )
+            agg = dict(cursor.fetchone())
+            rev = round(float(agg["total_revenue"] or 0.0), 2)
+            rec = round(float(agg["total_received"] or 0.0), 2)
+            out = round(float(agg["total_outstanding"] or 0.0), 2)
+            coll_pct = round((rec / rev) * 100.0, 1) if rev > 0 else 0.0
+
+            return {
+                "rows": rows,
+                "payment_summary": {
+                    "total_revenue": rev,
+                    "total_received": rec,
+                    "total_outstanding": out,
+                    "sale_count": int(agg["sale_count"] or 0),
+                    "paid_count": int(agg["paid_count"] or 0),
+                    "partial_count": int(agg["partial_count"] or 0),
+                    "unpaid_count": int(agg["unpaid_count"] or 0),
+                    "collection_rate_pct": coll_pct,
+                },
+            }
+    except Exception as e:
+        logger.error(f"Failed to query sales revenue: {e}")
+        return {
+            "rows": [],
+            "payment_summary": {
+                "total_revenue": 0.0,
+                "total_received": 0.0,
+                "total_outstanding": 0.0,
+                "sale_count": 0,
+                "paid_count": 0,
+                "partial_count": 0,
+                "unpaid_count": 0,
+                "collection_rate_pct": 0.0,
+            },
+            "error": str(e),
+        }
 
 
 def log_farm_activity(activity: str, crop: str = None, details: str = None) -> dict:
