@@ -191,6 +191,9 @@ async def execute_farmer_command(
             if first_crop:
                 context.update_crop(first_crop)
 
+        if tool_result.tool_name in ("update_farm_memory", "delete_farm_memory"):
+            context.hydrate_from_farm_memory()
+
     # 4. Unknown intent or general query
     else:
         context.clear_pending_action()
@@ -343,6 +346,7 @@ async def _handle_faster_whisper_session(ws: WebSocket, details: Dict[str, Any])
     audio_buffer = bytearray()
     current_language = "auto"
     session_context = SessionContext()
+    session_context.hydrate_from_farm_memory()
 
     try:
         # 1. Receive session config from client
@@ -512,6 +516,7 @@ async def _handle_wispr_session(ws: WebSocket):
 
         current_language = language
         session_context = SessionContext()
+        session_context.hydrate_from_farm_memory()
 
         async def wispr_to_client():
             nonlocal current_language
@@ -616,6 +621,7 @@ async def _handle_webspeech_fallback(ws: WebSocket):
     """Handle Web Speech API fallback mode and execute modular agricultural tools."""
     logger.info("Using Web Speech API fallback mode")
     session_context = SessionContext()
+    session_context.hydrate_from_farm_memory()
 
     try:
         config_msg = await ws.receive_text()

@@ -7,5 +7,6 @@ from . import weather
 from . import market_data
 from . import crop_retrieval
 from . import profit_engine
+from . import farm_memory
 
 __all__ = ["registry", "ToolRegistry", "ToolExecutionResult", "ParameterSchema"]

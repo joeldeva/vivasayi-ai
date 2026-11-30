@@ -122,7 +122,41 @@ def init_db():
                     timestamp TEXT NOT NULL,
                     activity TEXT NOT NULL,
                     crop TEXT,
+                    plot_name TEXT,
                     details TEXT
+                )
+            """)
+            cursor.execute("PRAGMA table_info(farm_activities)")
+            act_cols = {row[1] for row in cursor.fetchall()}
+            if "plot_name" not in act_cols:
+                cursor.execute("ALTER TABLE farm_activities ADD COLUMN plot_name TEXT")
+
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS farmer_profile (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    farmer_name TEXT,
+                    preferred_language TEXT,
+                    location_name TEXT,
+                    district TEXT,
+                    seasonal_budget REAL,
+                    preferences_json TEXT NOT NULL DEFAULT '{}',
+                    updated_at TEXT NOT NULL
+                )
+            """)
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS farm_plots (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    plot_name TEXT NOT NULL,
+                    crop TEXT,
+                    acreage REAL,
+                    sowing_date TEXT,
+                    soil_type TEXT,
+                    irrigation_type TEXT,
+                    budget REAL,
+                    notes TEXT,
+                    is_deleted INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
                 )
             """)
             cursor.execute("""
@@ -1152,7 +1186,7 @@ def get_recent_farm_activities(limit: int = 5) -> list:
             cursor = conn.cursor()
             cursor.execute(
                 """
-                SELECT id, timestamp, activity, crop, details
+                SELECT id, timestamp, activity, crop, plot_name, details
                 FROM farm_activities
                 ORDER BY id DESC
                 LIMIT ?
@@ -1163,6 +1197,291 @@ def get_recent_farm_activities(limit: int = 5) -> list:
     except Exception as e:
         logger.warning(f"Could not fetch farm activities: {e}")
         return []
+
+
+# ==============================================================================
+# Persistent Farm Memory (Farmer Profile, Plots, Preferences & History)
+# ==============================================================================
+
+def get_farmer_profile() -> Dict[str, Any]:
+    """
+    Retrieve saved farmer profile and preferences.
+    Returns None for unset fields — NEVER invents missing profile information.
+    """
+    empty_profile = {
+        "farmer_name": None,
+        "preferred_language": None,
+        "location_name": None,
+        "district": None,
+        "seasonal_budget": None,
+        "preferences": {},
+        "updated_at": None,
+        "is_configured": False,
+    }
+    try:
+        with sqlite3.connect(DB_PATH) as conn:
+            conn.row_factory = sqlite3.Row
+            cursor = conn.cursor()
+            cursor.execute("SELECT * FROM farmer_profile WHERE id = 1")
+            row = cursor.fetchone()
+            if not row:
+                return empty_profile
+            prefs = {}
+            try:
+                prefs = json.loads(row["preferences_json"] or "{}")
+            except Exception:
+                prefs = {}
+            has_any = any([
+                row["farmer_name"],
+                row["preferred_language"],
+                row["location_name"],
+                row["district"],
+                row["seasonal_budget"] is not None,
+                bool(prefs),
+            ])
+            return {
+                "farmer_name": row["farmer_name"],
+                "preferred_language": row["preferred_language"],
+                "location_name": row["location_name"],
+                "district": row["district"],
+                "seasonal_budget": float(row["seasonal_budget"]) if row["seasonal_budget"] is not None else None,
+                "preferences": prefs,
+                "updated_at": row["updated_at"],
+                "is_configured": has_any,
+            }
+    except Exception as e:
+        logger.warning(f"Could not fetch farmer profile: {e}")
+        return empty_profile
+
+
+def upsert_farmer_profile(
+    farmer_name: Optional[str] = None,
+    preferred_language: Optional[str] = None,
+    location_name: Optional[str] = None,
+    district: Optional[str] = None,
+    seasonal_budget: Optional[float] = None,
+    preferences_update: Optional[Dict[str, Any]] = None,
+    clear_fields: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    """Create, update, or selectively clear fields in farmer_profile persistently."""
+    now = datetime.utcnow().isoformat()
+    current = get_farmer_profile()
+    clear_set = set(clear_fields or [])
+
+    new_name = None if "farmer_name" in clear_set else (farmer_name if farmer_name is not None else current["farmer_name"])
+    new_lang = None if "preferred_language" in clear_set else (preferred_language if preferred_language is not None else current["preferred_language"])
+    new_loc = None if "location_name" in clear_set else (location_name if location_name is not None else current["location_name"])
+    new_dist = None if "district" in clear_set else (district if district is not None else current["district"])
+    new_budget = None if "seasonal_budget" in clear_set else (
+        round(float(seasonal_budget), 2) if seasonal_budget is not None else current["seasonal_budget"]
+    )
+
+    prefs = dict(current.get("preferences") or {})
+    if "preferences" in clear_set:
+        prefs = {}
+    elif preferences_update:
+        for k, v in preferences_update.items():
+            if v is None:
+                prefs.pop(k, None)
+            else:
+                prefs[k] = v
+
+    with sqlite3.connect(DB_PATH) as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            INSERT INTO farmer_profile (id, farmer_name, preferred_language, location_name, district, seasonal_budget, preferences_json, updated_at)
+            VALUES (1, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                farmer_name = excluded.farmer_name,
+                preferred_language = excluded.preferred_language,
+                location_name = excluded.location_name,
+                district = excluded.district,
+                seasonal_budget = excluded.seasonal_budget,
+                preferences_json = excluded.preferences_json,
+                updated_at = excluded.updated_at
+            """,
+            (new_name, new_lang, new_loc, new_dist, new_budget, json.dumps(prefs, ensure_ascii=False), now),
+        )
+        conn.commit()
+    return get_farmer_profile()
+
+
+def clear_farmer_profile(include_plots: bool = False) -> None:
+    """Delete persisted farmer profile (and optionally soft-delete all plots)."""
+    with sqlite3.connect(DB_PATH) as conn:
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM farmer_profile WHERE id = 1")
+        if include_plots:
+            cursor.execute("UPDATE farm_plots SET is_deleted = 1")
+        conn.commit()
+
+
+def upsert_farm_plot(
+    plot_name: Optional[str] = None,
+    crop: Optional[str] = None,
+    acreage: Optional[float] = None,
+    sowing_date: Optional[str] = None,
+    soil_type: Optional[str] = None,
+    irrigation_type: Optional[str] = None,
+    budget: Optional[float] = None,
+    notes: Optional[str] = None,
+    plot_id: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Create or update a persistent farm plot record (crop, acreage, sowing date, budget)."""
+    now = datetime.utcnow().isoformat()
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.row_factory = sqlite3.Row
+        cursor = conn.cursor()
+
+        existing = None
+        if plot_id is not None:
+            cursor.execute("SELECT * FROM farm_plots WHERE id = ? AND is_deleted = 0", (int(plot_id),))
+            existing = cursor.fetchone()
+        elif plot_name:
+            cursor.execute(
+                "SELECT * FROM farm_plots WHERE LOWER(plot_name) = ? AND is_deleted = 0 ORDER BY id DESC LIMIT 1",
+                (plot_name.lower().strip(),),
+            )
+            existing = cursor.fetchone()
+        elif crop:
+            cursor.execute(
+                "SELECT * FROM farm_plots WHERE LOWER(crop) = ? AND is_deleted = 0 ORDER BY id DESC LIMIT 1",
+                (crop.lower().strip(),),
+            )
+            existing = cursor.fetchone()
+
+        if existing:
+            prev = dict(existing)
+            upd_name = plot_name.strip() if plot_name else prev["plot_name"]
+            upd_crop = crop.lower().strip() if crop else prev["crop"]
+            upd_acre = round(float(acreage), 2) if acreage is not None else prev["acreage"]
+            upd_sow = sowing_date if sowing_date is not None else prev["sowing_date"]
+            upd_soil = soil_type if soil_type is not None else prev["soil_type"]
+            upd_irrig = irrigation_type if irrigation_type is not None else prev["irrigation_type"]
+            upd_budget = round(float(budget), 2) if budget is not None else prev["budget"]
+            upd_notes = notes if notes is not None else prev["notes"]
+
+            cursor.execute(
+                """
+                UPDATE farm_plots
+                SET plot_name = ?, crop = ?, acreage = ?, sowing_date = ?,
+                    soil_type = ?, irrigation_type = ?, budget = ?, notes = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (upd_name, upd_crop, upd_acre, upd_sow, upd_soil, upd_irrig, upd_budget, upd_notes, now, prev["id"]),
+            )
+            conn.commit()
+            cursor.execute("SELECT * FROM farm_plots WHERE id = ?", (prev["id"],))
+            return {"action": "updated", "plot": dict(cursor.fetchone())}
+
+        # Insert new plot
+        cursor.execute("SELECT COUNT(*) FROM farm_plots WHERE is_deleted = 0")
+        count = int(cursor.fetchone()[0] or 0)
+        final_name = (plot_name or (f"{crop.title()} Plot" if crop else f"Plot {count + 1}")).strip()
+        cursor.execute(
+            """
+            INSERT INTO farm_plots
+            (plot_name, crop, acreage, sowing_date, soil_type, irrigation_type, budget, notes, is_deleted, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+            """,
+            (
+                final_name,
+                crop.lower().strip() if crop else None,
+                round(float(acreage), 2) if acreage is not None else None,
+                sowing_date,
+                soil_type,
+                irrigation_type,
+                round(float(budget), 2) if budget is not None else None,
+                notes,
+                now,
+                now,
+            ),
+        )
+        new_id = cursor.lastrowid
+        conn.commit()
+        cursor.execute("SELECT * FROM farm_plots WHERE id = ?", (new_id,))
+        return {"action": "created", "plot": dict(cursor.fetchone())}
+
+
+def get_farm_plots(crop: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Retrieve active farm plots from persistent SQLite storage."""
+    try:
+        with sqlite3.connect(DB_PATH) as conn:
+            conn.row_factory = sqlite3.Row
+            cursor = conn.cursor()
+            if crop:
+                cursor.execute(
+                    "SELECT * FROM farm_plots WHERE is_deleted = 0 AND LOWER(crop) = ? ORDER BY id ASC",
+                    (crop.lower().strip(),),
+                )
+            else:
+                cursor.execute("SELECT * FROM farm_plots WHERE is_deleted = 0 ORDER BY id ASC")
+            return [dict(r) for r in cursor.fetchall()]
+    except Exception as e:
+        logger.warning(f"Could not fetch farm plots: {e}")
+        return []
+
+
+def delete_farm_plot(
+    plot_id: Optional[int] = None,
+    plot_name: Optional[str] = None,
+    crop: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Soft-delete a farm plot record by ID, plot name, or crop."""
+    try:
+        with sqlite3.connect(DB_PATH) as conn:
+            conn.row_factory = sqlite3.Row
+            cursor = conn.cursor()
+            target = None
+            if plot_id is not None:
+                cursor.execute("SELECT * FROM farm_plots WHERE id = ? AND is_deleted = 0", (int(plot_id),))
+                target = cursor.fetchone()
+            elif plot_name:
+                cursor.execute(
+                    "SELECT * FROM farm_plots WHERE LOWER(plot_name) LIKE ? AND is_deleted = 0 ORDER BY id DESC LIMIT 1",
+                    (f"%{plot_name.lower().strip()}%",),
+                )
+                target = cursor.fetchone()
+            elif crop:
+                cursor.execute(
+                    "SELECT * FROM farm_plots WHERE LOWER(crop) = ? AND is_deleted = 0 ORDER BY id DESC LIMIT 1",
+                    (crop.lower().strip(),),
+                )
+                target = cursor.fetchone()
+
+            if not target:
+                return None
+
+            row = dict(target)
+            cursor.execute("UPDATE farm_plots SET is_deleted = 1, updated_at = ? WHERE id = ?", (datetime.utcnow().isoformat(), row["id"]))
+            conn.commit()
+            return row
+    except Exception as e:
+        logger.error(f"Failed to delete farm plot: {e}")
+        raise
+
+
+def get_full_farm_memory() -> Dict[str, Any]:
+    """Retrieve complete farm memory snapshot: profile, plots, acreage totals, and history."""
+    profile = get_farmer_profile()
+    plots = get_farm_plots()
+    history = get_recent_farm_activities(limit=8)
+
+    known_acres = [float(p["acreage"]) for p in plots if p.get("acreage") is not None]
+    total_acreage = round(sum(known_acres), 2) if known_acres else None
+    active_crops = []
+    for p in plots:
+        if p.get("crop") and p["crop"] not in active_crops:
+            active_crops.append(p["crop"])
+
+    return {
+        "profile": profile,
+        "plots": plots,
+        "total_acreage": total_acreage,
+        "active_crops": active_crops,
+        "recent_history": history,
+    }
 
 
 def save_weather_cache(

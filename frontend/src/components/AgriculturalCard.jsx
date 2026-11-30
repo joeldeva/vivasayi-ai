@@ -21,6 +21,7 @@ export default function AgriculturalCard({ card, pendingConfirmation = false }) 
           {type === 'expense_ledger' && '🧾'}
           {type === 'revenue_ledger' && '💵'}
           {type === 'profit_analysis' && '📉'}
+          {type === 'farm_memory' && '🧠'}
           {type === 'confirmation_request' && '⚠️'}
           {type === 'financial_summary' && '📊'}
           {type === 'clarification' && '❓'}
@@ -642,6 +643,121 @@ export default function AgriculturalCard({ card, pendingConfirmation = false }) 
               ID #{data.id}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Persistent Farm Memory Card (Profile, Plots, Budgets & History) */}
+      {type === 'farm_memory' && data.profile && (
+        <div className="space-y-2.5 text-xs">
+          {data.action_note_ta && (
+            <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-2.5 py-1.5 text-[11px] text-emerald-200">
+              {data.action_note_ta}
+            </div>
+          )}
+
+          {/* Farmer Profile (Honest: unset fields clearly shown as Not set) */}
+          <div className="bg-agri-green-900/50 border border-agri-green-700/40 rounded-xl p-2.5 space-y-2">
+            <div className="text-[10px] font-bold uppercase text-emerald-300 tracking-wider">
+              👤 விவசாயி சுயவிவரம் (Farmer Profile)
+            </div>
+            <div className="grid grid-cols-2 gap-1.5 text-[10px]">
+              <div className="bg-agri-green-950/50 p-1.5 rounded-lg">
+                <div className="text-[9px] text-agri-green-300/80">பெயர் (Name)</div>
+                <div className={data.profile.farmer_name ? 'font-semibold text-agri-cream-100' : 'text-agri-cream-200/50 italic'}>
+                  {data.profile.farmer_name || 'அமைக்கப்படவில்லை (Not set)'}
+                </div>
+              </div>
+              <div className="bg-agri-green-950/50 p-1.5 rounded-lg">
+                <div className="text-[9px] text-agri-green-300/80">ஊர் / மாவட்டம் (Location)</div>
+                <div className={data.profile.location_name || data.profile.district ? 'font-semibold text-agri-cream-100' : 'text-agri-cream-200/50 italic'}>
+                  {data.profile.location_name || data.profile.district
+                    ? `${data.profile.location_name || ''} ${data.profile.district ? `(${data.profile.district})` : ''}`
+                    : 'அமைக்கப்படவில்லை (Not set)'}
+                </div>
+              </div>
+              <div className="bg-agri-green-950/50 p-1.5 rounded-lg">
+                <div className="text-[9px] text-agri-green-300/80">பட்ஜெட் (Seasonal Budget)</div>
+                <div className={data.profile.seasonal_budget !== null ? 'font-bold text-amber-200' : 'text-agri-cream-200/50 italic'}>
+                  {data.profile.seasonal_budget !== null
+                    ? `₹${Number(data.profile.seasonal_budget)?.toLocaleString()}`
+                    : 'Not set'}
+                </div>
+              </div>
+              <div className="bg-agri-green-950/50 p-1.5 rounded-lg">
+                <div className="text-[9px] text-agri-green-300/80">மொழி (Language)</div>
+                <div className={data.profile.preferred_language ? 'font-semibold text-agri-cream-100 uppercase' : 'text-agri-cream-200/50 italic'}>
+                  {data.profile.preferred_language === 'ta' ? 'தமிழ் (ta)' : data.profile.preferred_language === 'en' ? 'English (en)' : 'Auto / Not set'}
+                </div>
+              </div>
+            </div>
+
+            {data.profile.preferences && Object.keys(data.profile.preferences).length > 0 && (
+              <div className="flex flex-wrap gap-1 pt-0.5">
+                {Object.entries(data.profile.preferences).map(([k, v]) => (
+                  <span key={k} className="px-2 py-0.5 rounded-full bg-agri-green-800/80 border border-agri-green-600/40 text-[9px] text-emerald-200">
+                    {k}: {String(v)}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Plots & Crops Table */}
+          {data.plots && data.plots.length > 0 ? (
+            <div className="bg-agri-green-900/40 border border-agri-green-700/40 rounded-xl overflow-hidden">
+              <div className="px-2.5 py-1.5 bg-agri-green-950/60 border-b border-agri-green-700/40 flex items-center justify-between text-[10px]">
+                <span className="font-bold uppercase text-amber-200 tracking-wider">
+                  🌾 வயல்கள் & பயிர்கள் (Farm Plots)
+                </span>
+                {data.total_acreage !== null && (
+                  <span className="text-agri-green-300">மொத்தம் {data.total_acreage} ஏக்கர்</span>
+                )}
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-[10px]">
+                  <thead>
+                    <tr className="bg-agri-green-950/40 text-agri-green-300 border-b border-agri-green-800/60">
+                      <th className="py-1.5 px-2">வயல்</th>
+                      <th className="py-1.5 px-2">பயிர்</th>
+                      <th className="py-1.5 px-2 text-right">ஏக்கர்</th>
+                      <th className="py-1.5 px-2 text-right">விதைப்பு</th>
+                      <th className="py-1.5 px-2 text-right">பட்ஜெட்</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-agri-green-800/40">
+                    {data.plots.map((plot) => (
+                      <tr key={plot.id} className="text-agri-cream-200">
+                        <td className="py-1.5 px-2 font-semibold">{plot.plot_name}</td>
+                        <td className="py-1.5 px-2 capitalize">{plot.crop || '—'}</td>
+                        <td className="py-1.5 px-2 text-right">{plot.acreage !== null ? plot.acreage : '—'}</td>
+                        <td className="py-1.5 px-2 text-right text-[9px] whitespace-nowrap">{plot.sowing_date || '—'}</td>
+                        <td className="py-1.5 px-2 text-right text-amber-200 whitespace-nowrap">
+                          {plot.budget !== null ? `₹${Number(plot.budget)?.toLocaleString()}` : '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : (
+            <div className="bg-agri-green-900/40 border border-agri-green-700/30 rounded-xl p-2.5 text-center text-[10px] text-agri-cream-200/70 italic">
+              வயல் விவரங்கள் எதுவும் சேமிக்கப்படவில்லை (No plots saved)
+            </div>
+          )}
+
+          {/* Farming History */}
+          {data.recent_history && data.recent_history.length > 0 && (
+            <div className="bg-agri-green-900/40 border border-agri-green-700/30 rounded-xl p-2 space-y-1">
+              <div className="text-[9px] uppercase font-bold text-agri-green-300">📜 சமீபத்திய சாகுபடி வரலாறு (Recent History):</div>
+              {data.recent_history.slice(0, 4).map((h) => (
+                <div key={h.id} className="text-[10px] text-agri-cream-200/90 flex items-center justify-between gap-2">
+                  <span className="truncate">{h.activity}</span>
+                  {h.crop && <span className="text-[9px] text-emerald-300 shrink-0">{h.crop}</span>}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 

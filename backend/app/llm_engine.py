@@ -21,6 +21,10 @@ from .tools.sales_parser import (
     extract_unit_price,
     is_household_utterance,
 )
+from .tools.farm_memory import (
+    parse_farm_memory_utterance,
+    _extract_plot_name,
+)
 
 logger = logging.getLogger("vivasayi.llm")
 
@@ -39,8 +43,38 @@ class SessionContext(BaseModel):
     pending_action: Optional[Dict[str, Any]] = None  # Two-step confirmation for financial writes
     pending_location_confirmation: Optional[Dict[str, Any]] = None  # Disambiguation for locations like Attur
     pending_expense_clarification: Optional[Dict[str, Any]] = None  # Clarification for ambiguous expense slots
+    saved_plots: List[Dict[str, Any]] = []
     active_language: str = "ta"
     history: List[Dict[str, str]] = []
+
+    def hydrate_from_farm_memory(self) -> None:
+        """Load persisted farmer profile and plot context from SQLite without inventing missing fields."""
+        from . import db
+        memory = db.get_full_farm_memory()
+        prof = memory.get("profile", {})
+        plots = memory.get("plots", [])
+        self.saved_plots = plots
+        if prof.get("location_name") or prof.get("district"):
+            self.last_district = prof.get("location_name") or prof.get("district")
+        if prof.get("preferred_language"):
+            self.active_language = prof["preferred_language"]
+        if plots and not self.last_crop:
+            for p in plots:
+                if p.get("crop"):
+                    self.last_crop = p["crop"]
+                    break
+
+    def get_saved_acreage(self, crop: Optional[str]) -> Optional[float]:
+        """Return persisted plot acreage matching crop (if any), else None."""
+        if not self.saved_plots:
+            return None
+        if crop:
+            for p in self.saved_plots:
+                if (p.get("crop") or "").lower() == crop.lower() and p.get("acreage") is not None:
+                    return float(p["acreage"])
+        if len(self.saved_plots) == 1 and self.saved_plots[0].get("acreage") is not None:
+            return float(self.saved_plots[0]["acreage"])
+        return None
 
     def update_crop(self, crop: Optional[str]):
         if crop:
@@ -380,6 +414,92 @@ class SemanticRuleExtractor:
                     confirmation_action="cancel",
                     provider="rule_engine",
                 )
+
+        # 1A-Memory. Persistent Farm Memory: Delete, Retrieve, Collect, Update & Correct
+        has_memory_target = has_any([
+            "சுயவிவர", "நினைவக", "பண்ணை விவர", "வயல்", "தோட்டம்", "பட்ஜெட்",
+            "என் பெய", "பெயரை", "என் ஊ", "ஊரை", "என் மாவட்ட", "மாவட்டத்தை",
+            "இயற்கை விவசாயம் பிடிக்கும்", "farm profile", "profile", "farm memory",
+            "my plots", "plot", "field", "budget", "my name", "my location",
+            "remember", "what do you remember", "farming history", "சாகுபடி வரலாறு",
+            "prefer organic", "prefer drip", "language preference", "saved farm", "my preferences",
+        ])
+
+        # Delete / clear farm profile, field, or plot
+        if has_memory_target and has_any(["நீக்கு", "அழி", "delete", "remove", "clear", "reset"]):
+            plot_nm = _extract_plot_name(text)
+            explicit_crop = extract_crop_from_text(text)
+            if has_any(["சுயவிவர", "நினைவக", "profile", "farm memory"]):
+                return IntentExtractionResult(
+                    intent="delete_farm_memory",
+                    tool_name="delete_farm_memory",
+                    arguments={"target_type": "all_profile"},
+                    provider="rule_engine",
+                )
+            if has_any(["பட்ஜெட்", "budget"]) and not plot_nm:
+                return IntentExtractionResult(
+                    intent="delete_farm_memory",
+                    tool_name="delete_farm_memory",
+                    arguments={"target_type": "field", "clear_field": "budget"},
+                    provider="rule_engine",
+                )
+            if has_any(["ஊர்", "ஊரை", "மாவட்டம்", "மாவட்டத்தை", "location"]) and not plot_nm:
+                return IntentExtractionResult(
+                    intent="delete_farm_memory",
+                    tool_name="delete_farm_memory",
+                    arguments={"target_type": "field", "clear_field": "location"},
+                    provider="rule_engine",
+                )
+            if has_any(["பெயர்", "பெயரை", "name"]) and not plot_nm:
+                return IntentExtractionResult(
+                    intent="delete_farm_memory",
+                    tool_name="delete_farm_memory",
+                    arguments={"target_type": "field", "clear_field": "name"},
+                    provider="rule_engine",
+                )
+            return IntentExtractionResult(
+                intent="delete_farm_memory",
+                tool_name="delete_farm_memory",
+                arguments={"target_type": "plot", "plot_name": plot_nm, "crop": explicit_crop},
+                provider="rule_engine",
+            )
+
+        # Retrieve farm profile / plots / history
+        is_memory_query = (
+            has_any([
+                "என் பண்ணை விவர", "என் சுயவிவர", "என் வயல் விவர", "என்ன நினைவில்",
+                "பண்ணை நினைவகம்", "சாகுபடி வரலாறு", "my farm profile", "show farm profile",
+                "what do you remember", "show my plots", "list my plots", "saved farm",
+                "farming history", "show my farm", "my preferences", "who am i",
+            ])
+            or (has_any(["வயல்", "தோட்டம்", "சுயவிவர", "profile", "plots"]) and has_any(["காட்டு", "என்ன", "show", "list", "what"]))
+        )
+        if is_memory_query:
+            explicit_crop = extract_crop_from_text(text)
+            return IntentExtractionResult(
+                intent="get_farm_memory",
+                tool_name="get_farm_memory",
+                arguments={"crop": explicit_crop} if explicit_crop else {},
+                provider="rule_engine",
+            )
+
+        # Collect / update / correct farmer profile, preferences, or plots
+        is_memory_write = (
+            has_any(["என் பெய", "my name is", "call me", "என் ஊ", "my location", "பண்ணை பட்ஜெட்", "seasonal budget", "set budget", "நினைவில் கொள்", "நினைவில் வை", "remember that", "prefer organic", "prefer drip", "பிடிக்கும்"])
+            or (has_memory_target and not has_any(["செலவு", "விற்றேன்", "வித்தேன்", "விலை", "மழை", "வானிலை", "நோய்", "பூச்சி", "expense", "spent", "sold", "sale", "price", "weather", "rain", "pest", "disease"]))
+            or (bool(_extract_plot_name(text)) and (has_any(["ஏக்கர்", "acre", "விதைத்தேன்", "planted", "sowing", "பட்ஜெட்", "budget", "மாற்று", "திருத்து", "சேர்", "add", "update", "change", "set"])))
+        )
+        if is_memory_write:
+            parsed_mem = parse_farm_memory_utterance(text)
+            # Clean empty preferences dict if none matched
+            if not parsed_mem.get("preferences"):
+                parsed_mem.pop("preferences", None)
+            return IntentExtractionResult(
+                intent="update_farm_memory",
+                tool_name="update_farm_memory",
+                arguments=parsed_mem,
+                provider="rule_engine",
+            )
 
         # 1B. Undo bookkeeping action
         if has_any(["திரும்பப் பெறு", "திரும்பப்பெறு", "முந்தையதை ரத்து", "கடைசி மாற்றத்தை", "undo", "revert"]):
@@ -732,6 +852,8 @@ class SemanticRuleExtractor:
         if has_any(["உரம்", "யூரியா", "டிஏபி", "பொட்டாஷ்", "fertilizer", "urea", "dap", "potash", "mop", "dosage"]):
             crop = _extract_crop(text, context)
             acreage = _extract_acreage(text)
+            if acreage is None:
+                acreage = context.get_saved_acreage(crop)
             args = {}
             if crop:
                 args["crop"] = crop
@@ -914,6 +1036,9 @@ async def extract_intent_with_llm(
             "record_household_expense",
             "query_household_finances",
             "analyze_farm_profit",
+            "update_farm_memory",
+            "get_farm_memory",
+            "delete_farm_memory",
         )
     ):
         if rule_res.is_confirmation_response or rule_res.tool_name:
