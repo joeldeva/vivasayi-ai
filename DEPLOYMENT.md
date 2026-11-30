@@ -27,8 +27,8 @@ vivasayi-frontend (Nginx Alpine :80 -> host 5173)
   │  • Forwards X-Forwarded-Proto & WebSocket Upgrade headers
   ▼
 vivasayi-backend (FastAPI + single-worker Uvicorn :8000, healthy)
-  ├── Faster-Whisper CPU STT (Systran/faster-whisper-tiny, int8, bounded cpu_threads=4)
-  ├── Hybrid NLU: Host Ollama (qwen3.5:4b via host.docker.internal:11434) + Deterministic Rule Engine
+  ├── Faster-Whisper CPU STT (Systran/faster-whisper-tiny, int8, bounded cpu_threads=4) OR Gemini Flash Audio (cloud profile)
+  ├── Hybrid NLU: Gemini Flash (`gemini-2.5-flash` primary via `google-genai`) -> Ollama (`qwen3.5:4b`) -> Deterministic Rule Engine
   ├── SQLite 3 + FTS5 Persistent DB (/app/data/vivasayi.db on Docker volume `vivasayi_data`)
   ├── Open-Meteo Live Weather & Geocoding (with 30m TTL cache)
   └── AGMARKNET / data.gov.in Market Prices (dated 2026-11-28 snapshot when API key omitted)
@@ -36,13 +36,27 @@ vivasayi-backend (FastAPI + single-worker Uvicorn :8000, healthy)
 
 ---
 
-## 3. Platform Evaluation & Hosting Cost Breakdown
+## 3. Cloud Readiness & STT Evaluation (Gemini Flash vs Local Whisper)
 
-| Platform Option | Estimated Cost | Suitability for Full Stack (Whisper + SQLite + 4B LLM) | Decision |
+| Stack Mode | Backend Image Size | Dependencies | Best Use Case |
 |---|---|---|---|
-| **Docker Compose + Cloudflare Tunnel (Active)** | **$0.00 / month** | Runs full `faster-whisper-tiny` (`154.9 MiB` backend RAM), Nginx (`10.64 MiB` frontend RAM), SQLite persistent volume, and host `Ollama qwen3.5:4b` natively over public HTTPS/WSS. | **Selected (Best Zero-Cost Fit)** |
-| Cloudflare Named Tunnel (`cloudflared tunnel login`) | **$0/mo** (+ ~$10/yr custom domain) | Gives permanent custom HTTPS domain while keeping Whisper, SQLite volume, and local LLM free on host hardware. | Recommended zero-cost permanent upgrade |
-| Railway / Render Hobby + Persistent Disk | ~$5–$20/mo (RAM-bound) | Hosts backend/frontend & SQLite cleanly, **cannot** fit 4.2B local LLM on free 512MB tier without external paid LLM API or >=8GB VM. | Requires cloud billing + CLI auth |
+| **Standard Zero-Config (`compose.yaml`)** | `856 MB` (`201 MB` content) | `requirements.txt` (`faster-whisper` + `google-genai`) | Offline-capable local/tunnel deployment with zero API keys required (`faster-whisper` STT + `SemanticRuleExtractor`). |
+| **Lightweight Cloud (`compose.cloud.yaml`)** | `296 MB` (`68.3 MB` content, **65% smaller**) | `requirements-cloud.txt` (`google-genai`, no `faster-whisper`/`numpy`/CTranslate2) | Pure cloud containers (Cloud Run / Railway / Render / Fly) with zero laptop, GPU, or Ollama host dependency (`STT_PROVIDER=gemini` -> Web Speech fallback). |
+
+### Gemini Flash Audio STT vs Local Faster-Whisper Evaluation
+- **Tanglish & Tamil Accuracy:** Gemini Flash (`gemini-2.5-flash`) excels on code-mixed Tamil-English agricultural terms when `GEMINI_API_KEY` is configured and network connectivity is good; local `faster-whisper-tiny` handles standard Tamil/English completely offline at `$0` marginal API cost.
+- **Cloud Footprint:** Removing `faster-whisper`, `ctranslate2`, `onnxruntime`, and `numpy` reduces the backend container image from `856 MB` to `296 MB` and avoids cold-start Whisper model loading when running `compose.cloud.yaml`.
+- **Resilience & Rate-Limit Protection:** `gemini_service.py` enforces server-side cooldown (`30s` on `429 RESOURCE_EXHAUSTED`, `60s` on auth errors) and async timeouts (`GEMINI_TIMEOUT=8.0s`, `GEMINI_STT_TIMEOUT=10.0s`), falling back transparently to Faster-Whisper / Ollama / `SemanticRuleExtractor` / Web Speech without exposing credentials or crashing.
+
+---
+
+## 4. Platform Evaluation & Hosting Cost Breakdown
+
+| Platform Option | Estimated Cost | Suitability | Status / Decision |
+|---|---|---|---|
+| **Docker Compose + Cloudflare Tunnel (Active)** | **$0.00 / month** | Serves rebuilt full stack (`vivasayi-frontend` + `vivasayi-backend`, `27` tools, `google-genai` SDK, `vivasayi_data` volume) over public HTTPS/WSS. | **Active & Verified** |
+| **Standalone Cloud PaaS (`compose.cloud.yaml` + Render/Railway/Cloud Run)** | $0 free tier or ~$5–$7/mo (disk/egress) | Now architecturally ready at `296 MB` with zero laptop/local-model dependencies (`GEMINI_API_KEY` + persistent SQLite disk mount). | Ready to deploy once a PaaS CLI/account & billing (if applicable) are signed in/approved by the operator |
+| Cloudflare Named Tunnel (`cloudflared tunnel login`) | **$0/mo** (+ ~$10/yr custom domain) | Gives permanent custom HTTPS domain while keeping `vivasayi_data` persistent. | Recommended zero-cost permanent upgrade |
 
 ---
 

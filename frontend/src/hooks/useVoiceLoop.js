@@ -82,6 +82,9 @@ export function useVoiceLoop() {
   const [dashboardSnapshot, setDashboardSnapshot] = useState(null);
   const [loadingSnapshot, setLoadingSnapshot] = useState(true);
   const [dataGovKeyStatus, setDataGovKeyStatus] = useState('Key not set');
+  const [geminiConfigured, setGeminiConfigured] = useState(false);
+  const [geminiKeyStatus, setGeminiKeyStatus] = useState('Key not set');
+  const [geminiModel, setGeminiModel] = useState('gemini-2.5-flash');
 
   const wsRef = useRef(null);
   const stateRef = useRef(state);
@@ -138,6 +141,9 @@ export function useVoiceLoop() {
         if (h.active_stt_label) setSttLabel(h.active_stt_label);
         setWisprConfigured(Boolean(h.wispr_configured));
         if (h.key_status) setKeyStatus(h.key_status);
+        setGeminiConfigured(Boolean(h.gemini_configured));
+        if (h.gemini_key_status) setGeminiKeyStatus(h.gemini_key_status);
+        if (h.gemini_model) setGeminiModel(h.gemini_model);
         if (h.data_gov_key_status) setDataGovKeyStatus(h.data_gov_key_status);
         if (h.whisper_details?.is_local_discovered) setIsLocalDiscovered(true);
         if (h.active_llm_model) {
@@ -154,12 +160,12 @@ export function useVoiceLoop() {
     ttsEngineLabel,
   } = useSpeechSynthesis();
 
-  // Forward audio chunks to backend WebSocket (for both faster-whisper and wispr)
+  // Forward audio chunks to backend WebSocket (faster-whisper, gemini, or wispr)
   const handleAudioChunk = useCallback((base64Audio, position) => {
     if (
       wsRef.current?.readyState === WebSocket.OPEN &&
       stateRef.current === 'listening' &&
-      (modeRef.current === 'wispr' || modeRef.current === 'faster-whisper')
+      (modeRef.current === 'wispr' || modeRef.current === 'faster-whisper' || modeRef.current === 'gemini')
     ) {
       wsRef.current.send(
         JSON.stringify({
@@ -177,7 +183,7 @@ export function useVoiceLoop() {
 
     if (
       wsRef.current?.readyState === WebSocket.OPEN &&
-      (modeRef.current === 'wispr' || modeRef.current === 'faster-whisper')
+      (modeRef.current === 'wispr' || modeRef.current === 'faster-whisper' || modeRef.current === 'gemini')
     ) {
       wsRef.current.send(
         JSON.stringify({
@@ -482,6 +488,9 @@ export function useVoiceLoop() {
               setSttLabel(data.stt_label || activeMode);
               setWisprConfigured(Boolean(data.wispr_configured));
               setKeyStatus(data.key_status || 'Key not set');
+              if (data.gemini_configured !== undefined) setGeminiConfigured(Boolean(data.gemini_configured));
+              if (data.gemini_key_status) setGeminiKeyStatus(data.gemini_key_status);
+              if (data.gemini_model) setGeminiModel(data.gemini_model);
               if (data.whisper_model) setWhisperModel(data.whisper_model);
               if (data.is_local !== undefined) setIsLocalDiscovered(data.is_local);
 
@@ -749,6 +758,9 @@ export function useVoiceLoop() {
     dashboardSnapshot,
     loadingSnapshot,
     dataGovKeyStatus,
+    geminiConfigured,
+    geminiKeyStatus,
+    geminiModel,
     start,
     stop,
     changeLanguage,

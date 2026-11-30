@@ -12,6 +12,7 @@ from dotenv import load_dotenv
 
 from . import db
 from . import whisper_engine
+from . import gemini_service
 from .rag import init_fts_index
 from .tools.registry import registry, ToolExecutionResult
 from .tools.dashboard_nav import build_dashboard_snapshot, resolve_view_for_tool, resolve_date_range, DASHBOARD_VIEWS
@@ -19,6 +20,7 @@ from .llm_engine import (
     SessionContext,
     extract_intent_with_llm,
     synthesize_spoken_response,
+    synthesize_grounded_spoken_response,
     check_ollama_status,
     OLLAMA_MODEL,
 )
@@ -31,21 +33,38 @@ logger = logging.getLogger("vivasayi")
 WISPR_API_KEY = os.getenv("WISPR_API_KEY", "")
 CORS_ORIGINS = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000").split(",")
 CORS_ORIGIN_REGEX = os.getenv("CORS_ORIGIN_REGEX", r"^https://[a-z0-9-]+\.trycloudflare\.com$").strip()
-STT_PROVIDER = os.getenv("STT_PROVIDER", "faster-whisper" if whisper_engine.is_available() else "wispr")
+STT_PROVIDER = os.getenv(
+    "STT_PROVIDER",
+    "faster-whisper" if whisper_engine.is_available() else ("gemini" if gemini_service.is_gemini_configured() else "wispr"),
+)
 
 WISPR_WS_URL = "wss://platform-api.wisprflow.ai/api/v1/dash/ws"
 
 
 def resolve_stt_provider() -> Tuple[str, str, Dict[str, Any]]:
     """
-    Resolve the active STT provider according to priority:
-    1. Wispr Flow: if requested and WISPR_API_KEY is configured.
-    2. Faster-Whisper: local high-performance engine using discovered/cached models.
-    3. Web Speech API: browser-native fallback.
-    Never misrepresents fallback usage.
+    Resolve the active STT provider cleanly across local and cloud modes:
+    1. Wispr Flow: if explicitly requested and WISPR_API_KEY is configured.
+    2. Gemini Flash Audio (Cloud): if STT_PROVIDER=gemini OR in cloud-only mode (no faster-whisper) with GEMINI_API_KEY.
+    3. Faster-Whisper: local high-performance engine using discovered/cached models.
+    4. Web Speech API: browser-native fallback.
+    Never misrepresents fallback usage or crashes on missing keys.
     """
-    if STT_PROVIDER == "wispr" and WISPR_API_KEY:
+    requested = os.getenv("STT_PROVIDER", STT_PROVIDER).strip().lower()
+    wispr_key = os.getenv("WISPR_API_KEY", WISPR_API_KEY).strip()
+
+    if requested == "wispr" and wispr_key:
         return "wispr", "Wispr Flow (Cloud)", {"key_status": "configured"}
+
+    if requested == "gemini":
+        gem_status = gemini_service.get_gemini_status()
+        if gem_status["configured"] and not gem_status["cooldown_active"]:
+            return "gemini", f"Gemini Flash Audio ({gem_status['model']})", gem_status
+        if whisper_engine.is_available():
+            info = whisper_engine.get_info()
+            return "faster-whisper", "Faster-Whisper (Local CPU Fallback)", {**info, "gemini_notice": gem_status["key_status"]}
+        reason = "Gemini API key not set" if not gem_status["configured"] else gem_status.get("last_error") or "Gemini temporarily unavailable"
+        return "webspeech", f"Web Speech API Fallback ({reason})", {"key_status": gem_status["key_status"]}
 
     if whisper_engine.is_available():
         info = whisper_engine.get_info()
@@ -54,8 +73,12 @@ def resolve_stt_provider() -> Tuple[str, str, Dict[str, Any]]:
             label += " [Discovered Model]"
         return "faster-whisper", label, info
 
-    reason = "Wispr API key not set" if not WISPR_API_KEY else "Local engine unavailable"
-    return "webspeech", f"Web Speech API Fallback ({reason})", {"key_status": "Key not set" if not WISPR_API_KEY else "configured"}
+    gem_status = gemini_service.get_gemini_status()
+    if gem_status["configured"] and not gem_status["cooldown_active"]:
+        return "gemini", f"Gemini Flash Audio ({gem_status['model']})", gem_status
+
+    reason = "Wispr API key not set" if not wispr_key else "Local engine unavailable"
+    return "webspeech", f"Web Speech API Fallback ({reason})", {"key_status": "Key not set" if not wispr_key else "configured"}
 
 
 @asynccontextmanager
@@ -73,7 +96,9 @@ async def lifespan(app: FastAPI):
             logger.warning(f"Whisper pre-warm notice: {e}")
 
     active_id, active_label, _ = resolve_stt_provider()
+    gem_status = gemini_service.get_gemini_status()
     logger.info(f"Active STT Provider: {active_label} (id={active_id})")
+    logger.info(f"Gemini API Key status: {gem_status['key_status']} (model={gem_status['model']})")
     logger.info(f"Wispr API Key status: {'Configured' if WISPR_API_KEY else 'Key not set'}")
     yield
     logger.info("Vivasayi AI backend shutting down...")
@@ -226,8 +251,8 @@ async def execute_farmer_command(
             },
         )
 
-    # 5. Synthesize spoken voice response based on verified tool facts
-    voice_text = synthesize_spoken_response(tool_result, language=lang)
+    # 5. Synthesize spoken voice response based strictly on verified tool facts
+    voice_text = await synthesize_grounded_spoken_response(tool_result, language=lang, user_query=text)
 
     # 6. Automatically resolve target dashboard view & active filters
     ui_view = resolve_view_for_tool(
@@ -291,7 +316,13 @@ async def execute_farmer_command(
 async def health():
     active_id, active_label, details = resolve_stt_provider()
     ollama_ok, _ = await check_ollama_status()
+    gem_status = gemini_service.get_gemini_status()
     data_gov_key = os.getenv("DATA_GOV_API_KEY", "").strip()
+    active_llm_model = (
+        f"Gemini ({gem_status['model']})"
+        if gem_status["configured"] and not gem_status["cooldown_active"]
+        else (OLLAMA_MODEL if ollama_ok else "Rule-Engine Fallback")
+    )
     return {
         "status": "ok",
         "stt_provider": STT_PROVIDER,
@@ -299,12 +330,16 @@ async def health():
         "active_stt_label": active_label,
         "wispr_configured": bool(WISPR_API_KEY),
         "key_status": "configured" if WISPR_API_KEY else "Key not set",
+        "gemini_configured": gem_status["configured"],
+        "gemini_key_status": gem_status["key_status"],
+        "gemini_model": gem_status["model"],
+        "gemini_status": gem_status,
         "data_gov_configured": bool(data_gov_key),
         "data_gov_key_status": "configured" if data_gov_key else "Key not set",
         "faster_whisper_available": whisper_engine.is_available(),
         "whisper_details": details,
         "ollama_available": ollama_ok,
-        "active_llm_model": OLLAMA_MODEL if ollama_ok else "Rule-Engine Fallback",
+        "active_llm_model": active_llm_model,
         "registered_tools_count": len(registry.get_all_tools()),
     }
 
@@ -314,20 +349,29 @@ async def get_config():
     """Return client-safe configuration with real active provider data and tools schema."""
     active_id, active_label, details = resolve_stt_provider()
     ollama_ok, _ = await check_ollama_status()
+    gem_status = gemini_service.get_gemini_status()
     data_gov_key = os.getenv("DATA_GOV_API_KEY", "").strip()
+    active_llm = (
+        f"Gemini ({gem_status['model']})"
+        if gem_status["configured"] and not gem_status["cooldown_active"]
+        else (f"Ollama ({OLLAMA_MODEL})" if ollama_ok else "Deterministic Rule-Based NLU")
+    )
     return {
         "stt_provider": STT_PROVIDER,
         "active_stt": active_id,
         "active_stt_label": active_label,
         "wispr_configured": bool(WISPR_API_KEY),
         "key_status": "configured" if WISPR_API_KEY else "Key not set",
+        "gemini_configured": gem_status["configured"],
+        "gemini_key_status": gem_status["key_status"],
+        "gemini_model": gem_status["model"],
         "data_gov_configured": bool(data_gov_key),
         "data_gov_key_status": "configured" if data_gov_key else "Key not set",
         "supported_languages": ["en", "ta", "auto"],
         "default_language": "auto",
         "faster_whisper_info": details if active_id == "faster-whisper" else None,
         "ollama_available": ollama_ok,
-        "active_llm": f"Ollama ({OLLAMA_MODEL})" if ollama_ok else "Deterministic Rule-Based NLU",
+        "active_llm": active_llm,
         "tools": [
             {
                 "name": t.name,
@@ -389,15 +433,25 @@ async def websocket_speech(ws: WebSocket):
 
     if active_id == "wispr":
         await _handle_wispr_session(ws)
-    elif active_id == "faster-whisper":
-        await _handle_faster_whisper_session(ws, details)
+    elif active_id in ("faster-whisper", "gemini"):
+        await _handle_pcm_stt_session(ws, active_id, active_label, details)
     else:
         await _handle_webspeech_fallback(ws)
 
 
 async def _handle_faster_whisper_session(ws: WebSocket, details: Dict[str, Any]):
-    """Handle speech recognition locally using faster-whisper and execute modular agricultural tools."""
-    logger.info("Starting faster-whisper local speech session")
+    """Backwards-compatible delegate to parameterized PCM STT session."""
+    await _handle_pcm_stt_session(ws, "faster-whisper", "Faster-Whisper (Local CPU)", details)
+
+
+async def _handle_pcm_stt_session(
+    ws: WebSocket,
+    stt_mode: str,
+    resolved_label: str,
+    details: Dict[str, Any],
+):
+    """Handle buffered 16kHz PCM speech recognition via Faster-Whisper or Gemini Flash Audio."""
+    logger.info(f"Starting {stt_mode} speech session")
     audio_buffer = bytearray()
     current_language = "auto"
     session_context = SessionContext()
@@ -410,26 +464,46 @@ async def _handle_faster_whisper_session(ws: WebSocket, details: Dict[str, Any])
         current_language = config_data.get("language", "auto")
 
         # 2. Send ready confirmation with accurate provider metadata
-        model_name = details.get("model_name_or_path", "tiny")
-        is_local = details.get("is_local_discovered", False)
-        display_label = f"Faster-Whisper ({'Cached' if is_local else 'Local'} CPU)"
+        gem_status = gemini_service.get_gemini_status()
+        if stt_mode == "gemini":
+            display_label = resolved_label or f"Gemini Flash Audio ({gem_status['model']})"
+            ready_payload = {
+                "type": "session.ready",
+                "mode": "gemini",
+                "active_stt": "gemini",
+                "stt_label": display_label,
+                "wispr_configured": bool(WISPR_API_KEY),
+                "gemini_configured": gem_status["configured"],
+                "gemini_key_status": gem_status["key_status"],
+                "gemini_model": gem_status["model"],
+                "key_status": "configured" if WISPR_API_KEY else "Key not set",
+                "notice": None,
+            }
+        else:
+            model_name = details.get("model_name_or_path", "tiny")
+            is_local = details.get("is_local_discovered", False)
+            display_label = f"Faster-Whisper ({'Cached' if is_local else 'Local'} CPU)"
+            ready_payload = {
+                "type": "session.ready",
+                "mode": "faster-whisper",
+                "active_stt": "faster-whisper",
+                "stt_label": display_label,
+                "wispr_configured": bool(WISPR_API_KEY),
+                "gemini_configured": gem_status["configured"],
+                "gemini_key_status": gem_status["key_status"],
+                "gemini_model": gem_status["model"],
+                "key_status": "configured" if WISPR_API_KEY else "Key not set",
+                "whisper_model": str(model_name),
+                "is_local": is_local,
+                "notice": "Wispr API key not set. Local Faster-Whisper engine active." if not WISPR_API_KEY else None,
+            }
 
-        await ws.send_json({
-            "type": "session.ready",
-            "mode": "faster-whisper",
-            "active_stt": "faster-whisper",
-            "stt_label": display_label,
-            "wispr_configured": bool(WISPR_API_KEY),
-            "key_status": "configured" if WISPR_API_KEY else "Key not set",
-            "whisper_model": str(model_name),
-            "is_local": is_local,
-            "notice": "Wispr API key not set. Local Faster-Whisper engine active." if not WISPR_API_KEY else None,
-        })
+        await ws.send_json(ready_payload)
 
         while True:
             message = await ws.receive()
             if message["type"] == "websocket.disconnect":
-                logger.info("Client disconnected from faster-whisper session")
+                logger.info(f"Client disconnected from {stt_mode} session")
                 break
             if message["type"] == "websocket.receive":
                 # Handle text messages
@@ -445,55 +519,79 @@ async def _handle_faster_whisper_session(ws: WebSocket, details: Dict[str, Any])
                             audio_buffer.extend(chunk_bytes)
 
                     elif msg_type == "commit":
-                        # Silence detected / speech ended: run faster-whisper transcription
-                        logger.info(f"Commit received. Audio buffer length: {len(audio_buffer)} bytes")
+                        logger.info(f"Commit received ({stt_mode}). Audio buffer length: {len(audio_buffer)} bytes")
+                        result = None
+                        used_provider = stt_mode
+
                         if len(audio_buffer) >= 3200:
-                            loop = asyncio.get_event_loop()
-                            # Transcribe in executor to avoid blocking the event loop
-                            result = await loop.run_in_executor(
-                                None,
-                                whisper_engine.transcribe_pcm,
-                                bytes(audio_buffer),
-                                current_language,
-                            )
+                            pcm_bytes = bytes(audio_buffer)
+                            if stt_mode == "gemini":
+                                result = await gemini_service.transcribe_pcm_with_gemini(
+                                    pcm_bytes,
+                                    language=current_language,
+                                )
+                                if result is None and whisper_engine.is_available():
+                                    logger.info("Gemini STT unavailable; failing over cleanly to local Faster-Whisper.")
+                                    loop = asyncio.get_event_loop()
+                                    result = await loop.run_in_executor(
+                                        None,
+                                        whisper_engine.transcribe_pcm,
+                                        pcm_bytes,
+                                        current_language,
+                                    )
+                                    used_provider = "faster-whisper"
+                                elif result is None:
+                                    audio_buffer.clear()
+                                    await ws.send_json({
+                                        "type": "error",
+                                        "message": "Gemini speech transcription unavailable; switching to Web Speech fallback.",
+                                    })
+                                    continue
+                            else:
+                                loop = asyncio.get_event_loop()
+                                result = await loop.run_in_executor(
+                                    None,
+                                    whisper_engine.transcribe_pcm,
+                                    pcm_bytes,
+                                    current_language,
+                                )
 
                             if result and result.get("text"):
-                                logger.info(f"Faster-whisper transcribed: '{result['text']}' (lang={result['language']})")
+                                logger.info(f"{used_provider} transcribed: '{result['text']}' (lang={result['language']})")
                                 await ws.send_json({
                                     "type": "transcription.final",
                                     "text": result["text"],
                                     "language": result["language"],
                                     "confidence": result.get("probability", 1.0),
-                                    "provider": "faster-whisper",
+                                    "provider": used_provider,
                                 })
                             else:
-                                logger.info("Faster-whisper returned empty transcript")
+                                logger.info(f"{used_provider} returned empty transcript")
                                 await ws.send_json({
                                     "type": "transcription.final",
                                     "text": "",
                                     "language": current_language,
-                                    "provider": "faster-whisper",
+                                    "provider": used_provider,
                                 })
                         else:
                             await ws.send_json({
                                 "type": "transcription.final",
                                 "text": "",
                                 "language": current_language,
-                                "provider": "faster-whisper",
+                                "provider": stt_mode,
                             })
-                        
+
                         # Reset audio buffer for next conversation turn
                         audio_buffer.clear()
 
                     elif msg_type == "process_command":
-                        # Spoken query command processing through modular tool-calling architecture
                         text = data.get("text", "")
                         lang = data.get("language", current_language)
                         response = await execute_farmer_command(
                             text=text,
                             language=lang,
                             context=session_context,
-                            active_stt_id="faster-whisper",
+                            active_stt_id=stt_mode,
                             active_stt_label=display_label,
                         )
                         await ws.send_json(response)
@@ -517,11 +615,11 @@ async def _handle_faster_whisper_session(ws: WebSocket, details: Dict[str, Any])
                         break
 
     except WebSocketDisconnect:
-        logger.info("Client disconnected from faster-whisper session")
+        logger.info(f"Client disconnected from {stt_mode} session")
     except Exception as e:
-        logger.error(f"Error in faster-whisper session: {e}")
+        logger.error(f"Error in {stt_mode} session: {e}")
         try:
-            await ws.send_json({"type": "error", "message": "Local speech recognition encountered an error."})
+            await ws.send_json({"type": "error", "message": "Speech recognition encountered an error."})
         except Exception:
             pass
 

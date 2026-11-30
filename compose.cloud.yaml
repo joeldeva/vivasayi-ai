@@ -1,0 +1,61 @@
+# ==============================================================================
+# Vivasayi AI - Lightweight Cloud-Compatible Docker Compose Profile
+# Runs without local Whisper/CTranslate2 models or local laptop Ollama host.
+# Uses Gemini Flash (when GEMINI_API_KEY is set) + Web Speech + Deterministic fallback.
+# ==============================================================================
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      args:
+        REQUIREMENTS_FILE: requirements-cloud.txt
+    container_name: vivasayi-backend-cloud
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      - HOST=0.0.0.0
+      - PORT=8000
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - GEMINI_MODEL=${GEMINI_MODEL:-gemini-2.5-flash}
+      - GEMINI_TIMEOUT=${GEMINI_TIMEOUT:-8.0}
+      - WISPR_API_KEY=${WISPR_API_KEY:-}
+      - DATA_GOV_API_KEY=${DATA_GOV_API_KEY:-}
+      - DATA_GOV_RESOURCE_ID=${DATA_GOV_RESOURCE_ID:-9ef84268-d588-465a-a308-a864a43d0070}
+      - STT_PROVIDER=${STT_PROVIDER:-gemini}
+      - OLLAMA_BASE_URL=
+      - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000}
+      - CORS_ORIGIN_REGEX=${CORS_ORIGIN_REGEX:-^https://[a-z0-9-]+\.trycloudflare\.com$}
+      - UVICORN_RELOAD=false
+      - DATABASE_PATH=/app/data/vivasayi.db
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    volumes:
+      - vivasayi_data:/app/data
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: vivasayi-frontend-cloud
+    restart: unless-stopped
+    ports:
+      - "5173:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+volumes:
+  vivasayi_data:
+    name: vivasayi_data

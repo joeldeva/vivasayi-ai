@@ -26,6 +26,12 @@ from .tools.farm_memory import (
     _extract_plot_name,
 )
 from .tools.dashboard_nav import resolve_date_range
+from .gemini_service import (
+    is_gemini_configured,
+    get_gemini_model,
+    extract_intent_with_gemini,
+    synthesize_grounded_response_with_gemini,
+)
 
 logger = logging.getLogger("vivasayi.llm")
 
@@ -1120,6 +1126,8 @@ class SemanticRuleExtractor:
 
 async def check_ollama_status() -> Tuple[bool, Optional[str]]:
     """Check if local Ollama daemon is active and responsive."""
+    if not OLLAMA_BASE_URL or not OLLAMA_BASE_URL.strip():
+        return False, None
     try:
         async with httpx.AsyncClient(timeout=1.0) as client:
             resp = await client.get(f"{OLLAMA_BASE_URL}/api/tags")
@@ -1137,11 +1145,14 @@ async def extract_intent_with_llm(
     context: SessionContext,
 ) -> IntentExtractionResult:
     """
-    Extract user intent and parameters using local Ollama LLM,
-    with zero-config fallback to SemanticRuleExtractor.
-    NEVER allows the LLM to invent tool results!
+    Extract user intent and parameters using:
+    1. Deterministic fast-path for pending confirmations, clarifications, and matched financial/memory commands.
+    2. Gemini Flash (primary LLM when GEMINI_API_KEY is configured).
+    3. Local Ollama LLM (fallback if available).
+    4. SemanticRuleExtractor (zero-config deterministic fallback).
+    NEVER allows the LLM to invent tool results or bypass financial arithmetic!
     """
-    # 1. Quick check for pending confirmations, clarifications, or multi-expense bookkeeping
+    # 1. Quick check for pending confirmations, clarifications, or deterministic bookkeeping/memory/nav matches
     # Multi-expense extraction, corrections, deletes, undo & ledger queries must NEVER rely on LLM arithmetic!
     rule_res = SemanticRuleExtractor.parse(text, context)
     if (
@@ -1171,7 +1182,35 @@ async def extract_intent_with_llm(
         if rule_res.is_confirmation_response or rule_res.tool_name:
             return rule_res
 
-    # 2. Try Ollama LLM if available
+    # 2. Primary Cloud LLM: Gemini Flash (when GEMINI_API_KEY is configured)
+    if is_gemini_configured():
+        valid_names = {t.name for t in registry.get_all_tools()}
+        ctx_summary = {
+            "last_crop": context.last_crop,
+            "last_district": context.last_district,
+            "active_language": context.active_language,
+            "active_view": context.active_view,
+            "saved_plots_count": len(context.saved_plots),
+        }
+        gemini_res = await extract_intent_with_gemini(
+            text=text,
+            context_summary=ctx_summary,
+            tools_schema=registry.get_llm_tools_schema(),
+            valid_tool_names=valid_names,
+        )
+        if gemini_res and gemini_res.get("tool_name"):
+            tool_name = gemini_res["tool_name"]
+            if registry.get_tool(tool_name):
+                logger.info(f"Gemini recognized tool: {tool_name} with args: {gemini_res.get('arguments')}")
+                return IntentExtractionResult(
+                    intent=tool_name,
+                    tool_name=tool_name,
+                    arguments=gemini_res.get("arguments", {}),
+                    provider=gemini_res.get("provider", f"Gemini ({get_gemini_model()})"),
+                    raw_response=gemini_res.get("raw_response"),
+                )
+
+    # 3. Fallback Local LLM: Ollama if available
     is_available, _ = await check_ollama_status()
     if is_available:
         try:
@@ -1225,9 +1264,9 @@ async def extract_intent_with_llm(
         except Exception as e:
             logger.warning(f"Ollama inference notice ({type(e).__name__}: {e}). Falling back to SemanticRuleExtractor.")
 
-    # 3. Resilient Zero-Config Rule Fallback
+    # 4. Resilient Zero-Config Rule Fallback
     logger.info("Using SemanticRuleExtractor (Zero-Config Fallback)")
-    return SemanticRuleExtractor.parse(text, context)
+    return rule_res
 
 
 def synthesize_spoken_response(
@@ -1242,3 +1281,35 @@ def synthesize_spoken_response(
         return tool_result.spoken_text_ta or "உங்கள் கோரிக்கை நிறைவேற்றப்பட்டது."
     else:
         return tool_result.spoken_text_en or "Your request has been processed."
+
+
+async def synthesize_grounded_spoken_response(
+    tool_result: ToolExecutionResult,
+    language: str = "ta",
+    user_query: str = "",
+) -> str:
+    """
+    Use Gemini Flash to refine spoken responses strictly from verified tool_data for
+    informational categories (rag, advisory, weather, market), keeping financial readbacks,
+    confirmations, and errors 100% deterministic. Falls back seamlessly if Gemini is absent or throttled.
+    """
+    base_text = synthesize_spoken_response(tool_result, language=language)
+    if (
+        not is_gemini_configured()
+        or not tool_result.success
+        or tool_result.status != "success"
+        or tool_result.pending_action
+        or tool_result.category not in ("rag", "advisory", "weather", "market")
+        or not isinstance(tool_result.data, dict)
+        or not tool_result.data
+    ):
+        return base_text
+
+    enhanced = await synthesize_grounded_response_with_gemini(
+        base_spoken_text=base_text,
+        tool_name=tool_result.tool_name,
+        tool_data=tool_result.data,
+        language=language,
+        user_query=user_query,
+    )
+    return enhanced or base_text

@@ -37,6 +37,9 @@ export default function App() {
     dashboardSnapshot,
     loadingSnapshot,
     dataGovKeyStatus,
+    geminiConfigured,
+    geminiKeyStatus,
+    geminiModel,
     start,
     stop,
     changeLanguage,
@@ -97,7 +100,7 @@ export default function App() {
             <span className="inline-flex flex-wrap items-center gap-2 px-3 py-1 rounded-2xl sm:rounded-full bg-agri-green-950/70 border border-agri-green-600/50 text-agri-cream-100 font-semibold max-w-full break-words">
               <span
                 className={`w-2 h-2 rounded-full shrink-0 ${
-                  activeStt === 'faster-whisper'
+                  activeStt === 'faster-whisper' || activeStt === 'gemini'
                     ? 'bg-emerald-400'
                     : activeStt === 'wispr'
                       ? 'bg-blue-400'
@@ -121,6 +124,16 @@ export default function App() {
                 <span className="truncate">NLU: {providerInfo.nlu}</span>
               </span>
             )}
+
+            <span
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full font-semibold max-w-full ${
+                geminiConfigured
+                  ? 'bg-emerald-500/20 border border-emerald-400/50 text-emerald-200'
+                  : 'bg-amber-500/20 border border-amber-400/50 text-amber-200'
+              }`}
+            >
+              Gemini: {geminiConfigured ? geminiModel : geminiKeyStatus || 'Key not set'}
+            </span>
 
             {!wisprConfigured && (
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-200 font-semibold max-w-full">

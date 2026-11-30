@@ -28,9 +28,9 @@ Optional environment variables are documented in [`.env.example`](.env.example).
 
 | Feature / Subsystem | Default (No `.env`, Zero Keys) | Enhanced with Optional Configuration | Fallback / Offline Behavior |
 |---|---|---|---|
-| **Speech-to-Text (STT)** | **Available** via local `faster-whisper` CPU (auto-discovers cached HuggingFace models first) | **Wispr Flow Cloud STT** when `WISPR_API_KEY` is configured | **Web Speech API** fallback when browser-supported; Mic permission denial is flagged explicitly (never masked as working) |
+| **Speech-to-Text (STT)** | **Available** via local `faster-whisper` CPU (auto-discovers cached HuggingFace models first) | **Gemini Flash Audio (`STT_PROVIDER=gemini`)** via `GEMINI_API_KEY`, or **Wispr Flow Cloud STT** via `WISPR_API_KEY` | **Web Speech API** fallback when browser-supported; Mic permission denial is flagged explicitly (never masked as working) |
 | **Text-to-Speech (TTS)** | **Available** via Browser `SpeechSynthesis`; scans and reports native Tamil voices (e.g. Microsoft Valluvar / Google தமிழ்) | Native OS Tamil voice pack improves Tamil pronunciation | Transparently displays `"No Native Tamil Voice"` if OS lacks one |
-| **Intent & Parameter NLU** | **Available** via deterministic Bilingual `SemanticRuleExtractor` | **Ollama (`qwen3.5:4b`)** on `host.docker.internal:11434` for general NLU | Deterministic rules execute directly even if Ollama is stopped; LLM never computes money or invents facts |
+| **Intent & Parameter NLU** | **Available** via deterministic Bilingual `SemanticRuleExtractor` | **Google Gemini Flash (`gemini-2.5-flash`)** primary LLM via `GEMINI_API_KEY`, then **Ollama (`qwen3.5:4b`)** fallback | Deterministic rules execute directly if Gemini/Ollama are unavailable or rate-limited; LLM never computes money or invents facts |
 | **Persistent Farm Memory** | **Available** (SQLite `/app/data/vivasayi.db` in Docker volume `vivasayi_data`) | Auto-hydrates farmer location, plots, and acreage into new sessions | Unset profile fields remain `Not set` (`None`); never fabricated |
 | **Voice Expense Bookkeeping** | **Available** (multi-expense extraction, two-step confirmation, undo, category charts) | Persists across container restarts via `vivasayi_data` | 100% offline SQLite ACID transactions + backend arithmetic |
 | **Sales & Revenue Tracking** | **Available** (partial payments, buyer balances, farm vs household isolation) | Full payment history via `vivasayi_data` | 100% offline SQLite storage & deterministic balances |
@@ -74,10 +74,12 @@ WISPR/
 │   │   │   ├── weather.py                   # Open-Meteo forecasts & farming implications
 │   │   │   └── weather_geo.py               # Tamil Nadu gazetteer & disambiguation
 │   │   ├── db.py                            # SQLite persistence & migrations
-│   │   ├── llm_engine.py                    # Ollama NLU + deterministic rule engine
+│   │   ├── gemini_service.py                # Google GenAI SDK (Gemini Flash NLU, grounded TTS & Audio STT)
+│   │   ├── llm_engine.py                    # Gemini -> Ollama -> SemanticRuleExtractor NLU pipeline
 │   │   ├── main.py                          # FastAPI HTTP & WebSocket endpoints
-│   │   └── whisper_engine.py                # Local faster-whisper + cache discovery
+│   │   └── whisper_engine.py                # Local faster-whisper + cache discovery (optional in cloud mode)
 │   ├── Dockerfile
+│   ├── requirements-cloud.txt               # Lightweight cloud deps (no faster-whisper/numpy; 296MB image)
 │   └── requirements.txt
 ├── frontend/
 │   ├── src/
@@ -97,12 +99,14 @@ WISPR/
 │   │   └── index.css
 │   ├── Dockerfile
 │   └── nginx.conf
-├── tests/                                   # 41 automated backend/NLU/RAG/tool/E2E tests
+├── tests/                                   # 47 automated backend/Gemini/NLU/RAG/tool/E2E tests
 ├── ARCHITECTURE.md                          # Detailed architecture & data flow documentation
 ├── DEMO_SCRIPT.md                           # Step-by-step Tamil/Tanglish/English walkthrough
+├── DEPLOYMENT.md                            # Public deployment, cloud profile & ops documentation
 ├── PROGRESS.md                              # Verification checklist & engineering log
 ├── AGENTS.md                                # Mandatory compliance rules
 ├── .env.example
+├── compose.cloud.yaml                       # Standalone lightweight cloud profile (no local ML models)
 └── compose.yaml
 ```
 
@@ -111,8 +115,11 @@ WISPR/
 ## 🧪 Running Automated Tests
 
 ```bash
-# Backend + NLU + Tool + RAG + Dashboard + E2E test suite (41 tests)
+# Backend + Gemini + NLU + Tool + RAG + Dashboard + E2E test suite (47 tests)
 python -m unittest discover -s tests -v
+
+# Lightweight cloud Docker profile build & startup (no local Whisper/Ollama required)
+docker compose -f compose.cloud.yaml up --build
 
 # Frontend production build verification
 cd frontend && npm run build
@@ -122,7 +129,8 @@ cd frontend && npm run build
 
 ## 🙏 Dependency, Model & Dataset Attribution
 
-- **Speech Recognition:** [SYSTRAN/faster-whisper](https://github.com/SYSTRAN/faster-whisper) (CTranslate2 inference on Whisper models; auto-discovers cached local HuggingFace `Systran/faster-whisper-*` snapshots). Optional cloud streaming via Wispr Flow API.
+- **Cloud Primary LLM & Optional Audio STT:** Official [Google GenAI Python SDK (`google-genai`)](https://github.com/googleapis/python-genai) (`gemini-2.5-flash`) with graceful cooldown/fallback when `GEMINI_API_KEY` is unset or rate-limited.
+- **Local Speech Recognition:** [SYSTRAN/faster-whisper](https://github.com/SYSTRAN/faster-whisper) (CTranslate2 inference on Whisper models; auto-discovers cached local HuggingFace `Systran/faster-whisper-*` snapshots). Optional cloud streaming via Wispr Flow API.
 - **Voice Activity Detection:** Energy-based PCM VAD pattern inspired by [RasaHQ/rasa-voice-interface](https://github.com/RasaHQ/rasa-voice-interface).
 - **Local NLU LLM (Optional):** [Ollama](https://ollama.com/) (`qwen3.5:4b`) with deterministic rule fallback (`SemanticRuleExtractor`).
 - **Agronomic Corpus (RAG):** Tamil Nadu Agricultural University ([TNAU Agritech Portal](https://agritech.tnau.ac.in/)) and Vinod Anbalagan ([`tamil-agri-dataset-`](https://github.com/VinodAnbalagan/tamil-agri-dataset-)).

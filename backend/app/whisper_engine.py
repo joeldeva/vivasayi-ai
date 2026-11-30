@@ -4,7 +4,10 @@ import logging
 from pathlib import Path
 from typing import Optional, Dict, Any, Tuple
 
-import numpy as np
+try:
+    import numpy as np
+except ImportError:
+    np = None  # Cloud deployments without local faster-whisper omit numpy/ctranslate2
 
 logger = logging.getLogger("vivasayi.whisper")
 
@@ -118,6 +121,8 @@ def get_whisper_model():
 
 def is_available() -> bool:
     """Check if faster-whisper is installed and ready."""
+    if np is None:
+        return False
     if _model_instance is not None:
         return True
     try:

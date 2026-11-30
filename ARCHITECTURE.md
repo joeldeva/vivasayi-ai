@@ -8,21 +8,21 @@
         ▼
 [Nginx / Vite Reverse Proxy] ──(/ws/speech)──▶ [FastAPI WebSocket Router (main.py)]
                                                        │
-        ┌──────────────────────────────────────────────┴──────────────────────────────────────────────┐
-        ▼ (Default Zero-Config)                         ▼ (WISPR_API_KEY set)                         ▼ (Offline/Browser)
-[Faster-Whisper Local CPU]                      [Wispr Flow Realtime WS]                      [Web Speech Fallback]
-        │                                               │                                             │
-        └──────────────────────────────────────────────┬──────────────────────────────────────────────┘
-                                                       ▼ (Transcript text)
-                                   [Hybrid NLU Engine (llm_engine.py)]
-                        ┌──────────────────────────────┴──────────────────────────────┐
-                        ▼                                                             ▼
-       [SemanticRuleExtractor (Deterministic)]                      [Optional Ollama (qwen3.5:4b)]
-       • Confirmations / Clarifications / Multi-Expense             • Strictly extracts intent & args
-       • Sales, Profit, Memory & Voice Navigation                   • NEVER allowed to invent facts
-                        │                                                             │
-                        └──────────────────────────────┬──────────────────────────────┘
-                                                       ▼
+        ┌──────────────────────────┬───────────────────┴──────────────────┬──────────────────────────┐
+        ▼ (Zero-Config Local)      ▼ (STT_PROVIDER=gemini)                ▼ (WISPR_API_KEY set)      ▼ (Fallback)
+[Faster-Whisper Local CPU]  [Gemini Flash Audio STT]             [Wispr Flow Realtime WS]    [Web Speech Fallback]
+        │                          │                                      │                          │
+        └──────────────────────────┴──────────────────┬───────────────────┴──────────────────────────┘
+                                                      ▼ (Transcript text)
+                                   [Hybrid NLU Engine (llm_engine.py + gemini_service.py)]
+                        ┌─────────────────────────────┼─────────────────────────────┐
+                        ▼                             ▼                             ▼
+       [Deterministic Fast-Path]     [Gemini Flash Primary LLM]     [Ollama Fallback]
+       • Confirmations / Clarify     • GEMINI_API_KEY set           • Local qwen3.5:4b
+       • Financial / Memory / Nav    • 27 FunctionDeclarations      • Never invents facts
+                        │                             │                             │
+                        └─────────────────────────────┼─────────────────────────────┘
+                                                      ▼
                                       [ToolRegistry (registry.py)]
                         ┌──────────────────────────────┼──────────────────────────────┐
                         ▼                              ▼                              ▼
@@ -72,7 +72,7 @@ All persistent state lives in `/app/data/vivasayi.db`, mounted cleanly to the Do
 
 ## 4. Security & Privacy Architecture
 
-- **Zero Hardcoded Secrets:** Credentials are read exclusively from environment variables (`WISPR_API_KEY`, `DATA_GOV_API_KEY`) on the backend and are never exposed to the frontend bundle. API status endpoints (`/health`, `/config`) report only boolean flags and `"Key not set"` / `"configured"`.
+- **Zero Hardcoded Secrets:** Credentials are read exclusively from environment variables (`GEMINI_API_KEY`, `WISPR_API_KEY`, `DATA_GOV_API_KEY`) on the backend and are never exposed to the frontend bundle. API status endpoints (`/health`, `/config`) report only boolean flags and `"Key not set"` / `"configured"`.
 - **CORS Hardening:** Wildcard origin `*` is excluded by default (`http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000`); `allow_credentials` is disabled automatically if an operator sets `"*"` explicitly.
 - **SQL Injection Prevention:** Every SQL query binds values via parameterized `?` placeholders.
 - **Sanitized Error Reporting:** Internal server exceptions are logged server-side while WebSocket clients receive safe human-readable error notices.
