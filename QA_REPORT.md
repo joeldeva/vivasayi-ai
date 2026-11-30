@@ -57,6 +57,16 @@ Automated result: **59/59 backend tests passed**, the Vite production build pass
 - `npm run build`: **39 modules**, JS 351.41 kB (97.82 kB gzip), CSS 32.28 kB (6.40 kB gzip).
 - `python scripts/browser_qa.py`: 390×844 and 1440×900 passed; seven tabs, four language modes, Hindi UI, hidden diagnostics, microphone activation, overflow, 44 px targets, and browser errors checked.
 - No-key Docker gate: `backend,frontend` running; health `ok`; Faster-Whisper active; all missing keys `Key not set`; UI 200.
+
+### Final hackathon compliance gate (2026-11-30)
+
+- Cloned public `master` at `a613e95` into a new directory with no `.env` and no pre-existing application data or Whisper cache volumes.
+- `docker compose up --build -d` completed from the clone; both containers became healthy, `/health` and `/api/health` returned `ok`, the application returned HTTP 200 on port 5173, and all 27 tools were registered.
+- Empty-cache startup did not download a Whisper model or block HTTP readiness; the model download is deferred until voice use.
+- The clean-clone suite passed **59/59 in 33.540 s**. Mobile and desktop browser automation both passed with zero runtime errors.
+- The repository contains **37 original source files and 13,883+ source lines** under `backend/app`, `frontend/src`, and `scripts`, excluding dependencies, generated output, lockfiles, and templates.
+- Full Git-history signature checks found no private keys, AWS keys, GitHub tokens, OpenAI keys, JWTs, tracked `.env`, or unexplained literal credential assignments. The sole Google-shaped value is the explicitly fake unit-test sentinel `AIzaFakeTestKeyOnlyForUnitTest`.
+- The canonical root file is `docker-compose.yml`; no competing `compose.yaml` remains. `.env.example` and the one-command startup instruction are present.
 - Configured cloud-profile audio: Gemini transcript exact English weather question; Tanglish fertilizer request executed successfully.
 - Security socket test: hostile origin rejected with HTTP 403; 65,537-byte chunk rejected as too large.
 
