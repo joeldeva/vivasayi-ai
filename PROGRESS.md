@@ -62,9 +62,9 @@ This document tracks implementation status, verification results, and acceptance
 - [x] Backend health endpoint verified (`GET http://localhost:8000/health` $\rightarrow$ `{"status":"ok","registered_tools_count":11}`)
 - [x] Nginx reverse proxy to API verified (`GET http://localhost:5173/api/health` $\rightarrow$ 200 OK)
 - [x] Registered tools endpoint verified (`GET http://localhost:8000/tools` $\rightarrow$ 11 tools returned)
-- [x] Unit test suite passed (`tests/test_sales_revenue.py`, `tests/test_expense_bookkeeping.py`, `tests/test_market_intelligence.py`, `tests/test_rag_crop_advisory.py`, `tests/test_tools_and_architecture.py`, `tests/test_weather_tools.py`: 29 tests passed in 6.46s with 0 errors)
-- [x] Sales & revenue tracking E2E verified via WebSocket `/ws/speech` (sale read-back confirmation $\rightarrow$ `revenue_ledger` $\rightarrow$ partial payment balance update $\rightarrow$ `household` vs `farm` ledger isolation)
-- [x] Frontend production Vite build verified (`npm run build` succeeded in 20.56s with 0 errors)
+- [x] Unit test suite passed (`tests/test_profit_engine.py`, `tests/test_sales_revenue.py`, `tests/test_expense_bookkeeping.py`, `tests/test_market_intelligence.py`, `tests/test_rag_crop_advisory.py`, `tests/test_tools_and_architecture.py`, `tests/test_weather_tools.py`: 32 tests passed in 2.33s with 0 errors)
+- [x] Deterministic Profit Engine verified (crop P&L, margin %, break-even price, cash flow, outstanding payments, missing-cost warnings, market proceeds `[PROJECTION]` separation, and contextual charts)
+- [x] Frontend production Vite build verified (`npm run build` succeeded in 2.07s with 0 errors)
 - [x] Geocoding & ambiguous location voice disambiguation verified (`ஆத்தூர்` $\rightarrow$ `சேலம்` / `Salem`)
 - [x] SQLite `weather_cache` timestamped persistence and stale-data distinction (`CACHED (STALE Xm AGO)`) verified
 - [x] Farming implications logic (spraying rain/wind risk, irrigation heat stress/drainage, harvest dry window) verified
@@ -102,4 +102,5 @@ This document tracks implementation status, verification results, and acceptance
 - **Expense Ledger & Category Summary UI:** Enhanced `frontend/src/components/AgriculturalCard.jsx` with batch read-back confirmation tables, `expense_ledger` tables, active filter chips, and category breakdown percentage bars.
 - **Voice-Controlled Sales & Revenue Tracking:** Added `backend/app/tools/sales_parser.py`, `sales_records` & `sale_payments` tables in `backend/app/db.py`, and `record_sale`, `record_sale_payment`, `correct_sale`, `query_sales_revenue`, `record_household_expense`, and `query_household_finances` in `backend/app/tools/db_ops.py` with deterministic totals/balances, partial payment support, unpaid filters, and strict `farm` vs `household` separation.
 - **Revenue Ledger UI:** Added `revenue_ledger` card (payment summary boxes + revenue status table) and sale confirmation read-back card to `frontend/src/components/AgriculturalCard.jsx`.
+- **Deterministic Profit Engine & Contextual Charts:** Created `backend/app/tools/profit_engine.py` (`analyze_farm_profit`) connecting farm expenses, sales revenue, and AGMARKNET market prices to compute crop-wise P&L, margins, break-even prices, cash flow, receivables, and clearly separated selling projections without LLM arithmetic or invented costs; enhanced `AgriculturalCard.jsx` with `profit_analysis` P&L tables, crop comparison bars, cash flow breakdown bars, and projection callouts.
 - **Docker Build Optimization:** Added `.dockerignore` files in `backend/` and `frontend/`.

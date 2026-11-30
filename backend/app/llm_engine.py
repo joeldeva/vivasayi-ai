@@ -675,8 +675,52 @@ class SemanticRuleExtractor:
                 provider="rule_engine",
             )
 
-        # 3. Financial summary (profit, loss, accounts, summary)
-        if has_any(["லாபம்", "நஷ்டம்", "கணக்கு", "வரவு செலவு", "மிச்சம்", "profit", "loss", "financial summary", "accounts", "balance"]):
+        # 3A. Deterministic Profit Engine (Crop P&L, Margin, Break-Even, Cash Flow, Proceeds Projection & Charts)
+        is_profit_engine = has_any([
+            "பயிர் வாரியான", "லாப நஷ்ட", "லாபம்", "நஷ்டம்", "லாப வரம்பு",
+            "சமநிலை விலை", "பணப்புழக்கம்", "விற்றால் எவ்வளவு", "விற்றால்",
+            "சார்ட்", "profit", "loss", "margin", "break-even", "breakeven",
+            "break even", "cash flow", "cashflow", "selling proceeds",
+            "proceeds", "projection", "chart", "graph",
+        ])
+        if is_profit_engine:
+            args: Dict[str, Any] = {}
+            explicit_crop = extract_crop_from_text(text)
+            if explicit_crop:
+                args["crop"] = explicit_crop
+            elif has_any(["விற்றால்", "சமநிலை", "break", "proceeds"]) and context.last_crop:
+                args["crop"] = context.last_crop
+
+            q_val, q_unit = extract_quantity(text)
+            if q_val is not None:
+                args["projected_qty_value"] = q_val
+                args["projected_qty_unit"] = q_unit
+
+            acreage = _extract_acreage(text)
+            if acreage is not None:
+                args["projected_acreage"] = acreage
+
+            if has_any(["பணப்புழக்கம்", "cash flow", "cashflow"]):
+                args["chart_focus"] = "cash_flow"
+            elif has_any(["பயிர்", "crop", "சார்ட்", "chart", "graph"]):
+                args["chart_focus"] = "crop_comparison"
+            else:
+                args["chart_focus"] = "overview"
+
+            if has_any(["இந்த வாரம்", "7 நாட்கள்", "this week", "last 7 days"]):
+                today_dt = datetime.now().date()
+                args["date_from"] = (today_dt - timedelta(days=7)).strftime("%Y-%m-%d")
+                args["date_to"] = today_dt.strftime("%Y-%m-%d")
+
+            return IntentExtractionResult(
+                intent="analyze_farm_profit",
+                tool_name="analyze_farm_profit",
+                arguments=args,
+                provider="rule_engine",
+            )
+
+        # 3B. Financial summary (accounts, varavu selavu, balance)
+        if has_any(["கணக்கு", "வரவு செலவு", "மிச்சம்", "financial summary", "accounts", "balance"]):
             return IntentExtractionResult(
                 intent="get_financial_summary",
                 tool_name="get_financial_summary",
@@ -869,6 +913,7 @@ async def extract_intent_with_llm(
             "query_sales_revenue",
             "record_household_expense",
             "query_household_finances",
+            "analyze_farm_profit",
         )
     ):
         if rule_res.is_confirmation_response or rule_res.tool_name:

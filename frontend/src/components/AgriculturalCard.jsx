@@ -20,6 +20,7 @@ export default function AgriculturalCard({ card, pendingConfirmation = false }) 
           {type === 'financial_transaction' && '💰'}
           {type === 'expense_ledger' && '🧾'}
           {type === 'revenue_ledger' && '💵'}
+          {type === 'profit_analysis' && '📉'}
           {type === 'confirmation_request' && '⚠️'}
           {type === 'financial_summary' && '📊'}
           {type === 'clarification' && '❓'}
@@ -641,6 +642,204 @@ export default function AgriculturalCard({ card, pendingConfirmation = false }) 
               ID #{data.id}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Deterministic Profit Engine & Contextual Charts Card */}
+      {type === 'profit_analysis' && data.realized_summary && (
+        <div className="space-y-2.5 text-xs">
+          {/* Missing Cost Honest Warning */}
+          {data.realized_summary.missing_cost_crops && data.realized_summary.missing_cost_crops.length > 0 && (
+            <div className="bg-amber-500/15 border border-amber-500/40 rounded-xl px-2.5 py-1.5 text-[10px] text-amber-200">
+              ⚠️ செலவுப் பதிவு இல்லை ({data.realized_summary.missing_cost_crops.join(', ')}): பதிவு செய்யப்பட்ட செலவு ₹0 (கணக்குகள் ஊகிக்கப்படவில்லை).
+            </div>
+          )}
+
+          {/* Realized Financial KPI Grid (Strictly Isolated from Projections & Household) */}
+          <div className="bg-agri-green-950/60 border border-agri-green-700/40 rounded-xl p-2 space-y-1.5">
+            <div className="flex items-center justify-between px-1">
+              <span className="text-[9px] font-bold uppercase text-emerald-300 tracking-wider">
+                ✓ உண்மையான பண்ணை கணக்கு (REALIZED FARM LEDGER)
+              </span>
+              <span className="text-[9px] text-agri-green-300/80">Farm Only</span>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <div className="bg-agri-green-900/50 p-2 rounded-lg">
+                <div className="text-[9px] text-agri-green-300">லாபம் / நஷ்டம் (Booked P&L)</div>
+                <div className={`text-base font-bold ${data.realized_summary.total_booked_profit_loss >= 0 ? 'text-emerald-300' : 'text-red-300'}`}>
+                  {data.realized_summary.total_booked_profit_loss >= 0 ? '+' : ''}₹{Math.round(data.realized_summary.total_booked_profit_loss)?.toLocaleString()}
+                </div>
+                <div className="text-[9px] text-agri-cream-200/80">
+                  வரம்பு (Margin): {data.realized_summary.overall_margin_pct !== null ? `${data.realized_summary.overall_margin_pct}%` : '—'}
+                </div>
+              </div>
+              <div className="bg-agri-green-900/50 p-2 rounded-lg">
+                <div className="text-[9px] text-agri-green-300">பணப்புழக்கம் (Cash Flow)</div>
+                <div className={`text-base font-bold ${data.realized_summary.total_realized_cash_flow >= 0 ? 'text-emerald-300' : 'text-amber-300'}`}>
+                  {data.realized_summary.total_realized_cash_flow >= 0 ? '+' : ''}₹{Math.round(data.realized_summary.total_realized_cash_flow)?.toLocaleString()}
+                </div>
+                <div className="text-[9px] text-agri-cream-200/80">
+                  பெற்றது ₹{Math.round(data.realized_summary.total_realized_cash_received)?.toLocaleString()} • பாக்கி ₹{Math.round(data.realized_summary.total_outstanding_payments)?.toLocaleString()}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Contextual Chart 1: Crop-Wise Revenue vs Expenses Bar Chart */}
+          {data.charts?.crop_comparison && data.charts.crop_comparison.length > 0 && (
+            <div className="bg-agri-green-900/40 border border-agri-green-700/40 rounded-xl p-2.5 space-y-2">
+              <div className="flex items-center justify-between text-[10px] font-bold uppercase text-amber-200 tracking-wider">
+                <span>📊 பயிர் வாரியான வருவாய் vs செலவு (Chart)</span>
+                <span className="text-[9px] font-normal text-agri-green-300">🟢 Rev / 🟠 Exp</span>
+              </div>
+              <div className="space-y-2">
+                {data.charts.crop_comparison.map((item, idx) => (
+                  <div key={idx} className="space-y-0.5">
+                    <div className="flex items-center justify-between text-[10px]">
+                      <span className="font-semibold capitalize text-agri-cream-100">{item.crop}</span>
+                      <span className={item.profit >= 0 ? 'text-emerald-300 font-bold' : 'text-red-300 font-bold'}>
+                        {item.profit >= 0 ? '+' : ''}₹{Math.round(item.profit)?.toLocaleString()}
+                      </span>
+                    </div>
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-1.5">
+                        <div className="w-full h-2 bg-agri-green-950 rounded-full overflow-hidden">
+                          <div className="h-full bg-emerald-400 rounded-full transition-all" style={{ width: `${Math.max(2, item.rev_pct)}%` }} />
+                        </div>
+                        <span className="text-[9px] text-emerald-300 w-16 text-right shrink-0">₹{Math.round(item.revenue)?.toLocaleString()}</span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <div className="w-full h-2 bg-agri-green-950 rounded-full overflow-hidden">
+                          <div className="h-full bg-amber-400 rounded-full transition-all" style={{ width: `${Math.max(2, item.exp_pct)}%` }} />
+                        </div>
+                        <span className="text-[9px] text-amber-300 w-16 text-right shrink-0">₹{Math.round(item.expenses)?.toLocaleString()}</span>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Contextual Chart 2: Cash Flow & Outstanding Breakdown */}
+          {data.charts?.cash_flow_breakdown && (
+            <div className="bg-agri-green-900/40 border border-agri-green-700/40 rounded-xl p-2.5 space-y-1.5">
+              <div className="text-[10px] font-bold uppercase text-blue-300 tracking-wider">
+                💧 பணப்புழக்கம் & நிலுவை (Cash Flow vs Receivables)
+              </div>
+              {(() => {
+                const cf = data.charts.cash_flow_breakdown;
+                const maxBar = Math.max(1, cf.realized_cash_received + cf.outstanding_receivable, cf.recorded_expenses);
+                const recW = Math.round((cf.realized_cash_received / maxBar) * 100);
+                const outW = Math.round((cf.outstanding_receivable / maxBar) * 100);
+                const expW = Math.round((cf.recorded_expenses / maxBar) * 100);
+                return (
+                  <div className="space-y-1 text-[9px]">
+                    <div className="flex justify-between text-agri-cream-200">
+                      <span>வசூல் + பாக்கி (Inflow + Due)</span>
+                      <span>₹{Math.round(cf.realized_cash_received + cf.outstanding_receivable)?.toLocaleString()}</span>
+                    </div>
+                    <div className="w-full h-2.5 bg-agri-green-950 rounded-full overflow-hidden flex">
+                      <div className="h-full bg-emerald-400" style={{ width: `${recW}%` }} title="Realized Cash" />
+                      <div className="h-full bg-red-400/80" style={{ width: `${outW}%` }} title="Outstanding Receivable" />
+                    </div>
+                    <div className="flex justify-between text-agri-cream-200 pt-0.5">
+                      <span>பண்ணை செலவு (Farm Costs)</span>
+                      <span>₹{Math.round(cf.recorded_expenses)?.toLocaleString()}</span>
+                    </div>
+                    <div className="w-full h-2 bg-agri-green-950 rounded-full overflow-hidden">
+                      <div className="h-full bg-amber-400" style={{ width: `${expW}%` }} />
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+          )}
+
+          {/* Crop-Wise P&L, Margin & Break-Even Table */}
+          {data.crop_breakdown && data.crop_breakdown.length > 0 && (
+            <div className="bg-agri-green-900/40 border border-agri-green-700/40 rounded-xl overflow-hidden">
+              <div className="px-2.5 py-1.5 bg-agri-green-950/60 border-b border-agri-green-700/40 text-[10px] font-bold uppercase text-agri-cream-100 tracking-wider">
+                🧾 பயிர் வாரியான லாப-நஷ்ட & சமநிலை விலை அட்டவணை
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-[10px]">
+                  <thead>
+                    <tr className="bg-agri-green-950/40 text-agri-green-300 border-b border-agri-green-800/60">
+                      <th className="py-1.5 px-2">பயிர்</th>
+                      <th className="py-1.5 px-2 text-right">செலவு</th>
+                      <th className="py-1.5 px-2 text-right">வருவாய்</th>
+                      <th className="py-1.5 px-2 text-right">P&L (வரம்பு)</th>
+                      <th className="py-1.5 px-2 text-right">Break-Even</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-agri-green-800/40">
+                    {data.crop_breakdown.map((row, idx) => (
+                      <tr key={idx} className="text-agri-cream-200">
+                        <td className="py-1.5 px-2 font-semibold capitalize">
+                          {row.crop}
+                          {row.has_missing_costs && <span className="ml-1 text-amber-300" title="Missing recorded expenses">⚠️</span>}
+                        </td>
+                        <td className="py-1.5 px-2 text-right text-amber-200 whitespace-nowrap">₹{Math.round(row.expenses)?.toLocaleString()}</td>
+                        <td className="py-1.5 px-2 text-right text-agri-cream-100 whitespace-nowrap">₹{Math.round(row.booked_revenue)?.toLocaleString()}</td>
+                        <td className={`py-1.5 px-2 text-right font-bold whitespace-nowrap ${row.booked_profit >= 0 ? 'text-emerald-300' : 'text-red-300'}`}>
+                          {row.booked_profit >= 0 ? '+' : ''}₹{Math.round(row.booked_profit)?.toLocaleString()}
+                          {row.margin_pct !== null && <span className="block text-[8px] font-normal opacity-80">{row.margin_pct}%</span>}
+                        </td>
+                        <td className="py-1.5 px-2 text-right text-[9px] whitespace-nowrap">
+                          {row.break_even_per_quintal !== null ? (
+                            <>
+                              <div className="text-blue-200 font-semibold">₹{Math.round(row.break_even_per_quintal)?.toLocaleString()}/qtl</div>
+                              <div className="text-[8px] text-agri-green-300">₹{row.break_even_per_kg}/kg</div>
+                            </>
+                          ) : (
+                            <span className="text-agri-green-300/60">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* Separate Projection Block (Strictly Distinguished from Realized Income) */}
+          {data.projection && (
+            <div className="bg-indigo-950/40 border border-indigo-400/40 rounded-xl p-2.5 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-bold uppercase text-indigo-300 tracking-wider">
+                  🔮 விற்பனை மதிப்பீடு (PROJECTION • NOT REALIZED)
+                </span>
+                <span className="text-[8px] px-1.5 py-0.5 rounded bg-indigo-900/80 text-indigo-200">
+                  {data.projection.market_source_badge}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 text-[10px]">
+                <div className="bg-indigo-950/50 p-1.5 rounded-lg">
+                  <div className="text-[9px] text-indigo-200/70">சந்தை விலை ({data.projection.market_name})</div>
+                  <div className="font-bold text-indigo-100">
+                    ₹{Math.round(data.projection.market_modal_per_quintal)?.toLocaleString()}/qtl (₹{data.projection.market_modal_per_kg}/kg)
+                  </div>
+                </div>
+                {data.projection.estimated_selling_proceeds > 0 ? (
+                  <div className="bg-indigo-950/50 p-1.5 rounded-lg">
+                    <div className="text-[9px] text-indigo-200/70">மதிப்பீட்டு வருமானம் ({data.projection.projected_quantity_display})</div>
+                    <div className="font-bold text-emerald-300">
+                      ~₹{Math.round(data.projection.estimated_selling_proceeds)?.toLocaleString()}
+                    </div>
+                  </div>
+                ) : data.projection.projected_break_even_per_quintal !== null ? (
+                  <div className="bg-indigo-950/50 p-1.5 rounded-lg">
+                    <div className="text-[9px] text-indigo-200/70">சந்தை vs சமநிலை விலை</div>
+                    <div className={`font-bold ${data.projection.market_spread_per_quintal >= 0 ? 'text-emerald-300' : 'text-red-300'}`}>
+                      {data.projection.market_spread_per_quintal >= 0 ? '+' : ''}₹{Math.round(data.projection.market_spread_per_quintal)?.toLocaleString()}/qtl
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          )}
         </div>
       )}
 

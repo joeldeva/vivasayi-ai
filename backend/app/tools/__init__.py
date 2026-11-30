@@ -6,5 +6,6 @@ from . import calculations
 from . import weather
 from . import market_data
 from . import crop_retrieval
+from . import profit_engine
 
 __all__ = ["registry", "ToolRegistry", "ToolExecutionResult", "ParameterSchema"]
