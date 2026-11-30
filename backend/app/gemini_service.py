@@ -48,7 +48,11 @@ def get_gemini_api_key() -> str:
 
 
 def get_gemini_model() -> str:
-    return os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+    return os.getenv("GEMINI_MODEL", "gemini-3-flash-preview").strip() or "gemini-3-flash-preview"
+
+
+def get_gemini_stt_model() -> str:
+    return os.getenv("GEMINI_STT_MODEL", "gemini-3.1-flash-lite-preview").strip() or "gemini-3.1-flash-lite-preview"
 
 
 def is_gemini_configured() -> bool:
@@ -76,6 +80,7 @@ def get_gemini_status() -> Dict[str, Any]:
         "configured": is_gemini_configured(),
         "key_status": "configured" if key_set else "Key not set",
         "model": get_gemini_model(),
+        "stt_model": get_gemini_stt_model(),
         "in_cooldown": cooling,
         "cooldown_active": cooling,
         "last_notice": _last_error_reason,
@@ -341,7 +346,7 @@ async def transcribe_pcm_with_gemini(
         return None
 
     timeout = timeout_seconds or float(os.getenv("GEMINI_STT_TIMEOUT", "10.0"))
-    model = get_gemini_model()
+    model = get_gemini_stt_model()
     wav_bytes = pcm16_to_wav_bytes(pcm_bytes, sample_rate=16000)
 
     lang_hint = (
