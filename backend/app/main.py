@@ -30,6 +30,7 @@ logger = logging.getLogger("vivasayi")
 
 WISPR_API_KEY = os.getenv("WISPR_API_KEY", "")
 CORS_ORIGINS = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000").split(",")
+CORS_ORIGIN_REGEX = os.getenv("CORS_ORIGIN_REGEX", r"^https://[a-z0-9-]+\.trycloudflare\.com$").strip()
 STT_PROVIDER = os.getenv("STT_PROVIDER", "faster-whisper" if whisper_engine.is_available() else "wispr")
 
 WISPR_WS_URL = "wss://platform-api.wisprflow.ai/api/v1/dash/ws"
@@ -84,6 +85,7 @@ allowed_origins = [o.strip() for o in CORS_ORIGINS if o.strip()]
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
+    allow_origin_regex=CORS_ORIGIN_REGEX or None,
     allow_credentials="*" not in allowed_origins,
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],

@@ -89,11 +89,13 @@ def get_whisper_model():
 
         logger.info(f"Loading faster-whisper model '{model_path_or_name}' (device={device}, compute_type={compute_type})...")
         
-        # Load model instance
+        # Load model instance with bounded CPU threads for responsive inference
         _model_instance = WhisperModel(
             model_path_or_name,
             device=device,
             compute_type=compute_type,
+            cpu_threads=min(4, os.cpu_count() or 2),
+            num_workers=1,
             download_root=os.getenv("WHISPER_DOWNLOAD_ROOT", None),
         )
 
