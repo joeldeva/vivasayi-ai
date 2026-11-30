@@ -126,12 +126,17 @@ class TestPersistentFarmMemory(unittest.TestCase):
             r_corr = await registry.execute(nlu_corr_plot.tool_name, nlu_corr_plot.arguments, language="en")
             self.assertEqual(r_corr.data["plots"][0]["acreage"], 4.0)
 
-            # 2. Spoken location correction in Tamil
+            # 2. Spoken location correction in Tamil and English
             nlu_corr_loc = SemanticRuleExtractor.parse("என் ஊரை மதுரை என்று மாற்று", ctx)
             self.assertEqual(nlu_corr_loc.tool_name, "update_farm_memory")
             r_loc = await registry.execute(nlu_corr_loc.tool_name, nlu_corr_loc.arguments, language="ta")
             self.assertEqual(r_loc.data["profile"]["location_name"], "Madurai")
             self.assertEqual(r_loc.data["profile"]["district"], "Madurai")
+
+            nlu_corr_dist_en = SemanticRuleExtractor.parse("Change my district to Thanjavur", ctx)
+            self.assertEqual(nlu_corr_dist_en.tool_name, "update_farm_memory")
+            r_loc_en = await registry.execute(nlu_corr_dist_en.tool_name, nlu_corr_dist_en.arguments, language="en")
+            self.assertEqual(r_loc_en.data["profile"]["district"], "Thanjavur")
 
             # 3. Clear budget field
             nlu_del_b = SemanticRuleExtractor.parse("Clear my budget", ctx)

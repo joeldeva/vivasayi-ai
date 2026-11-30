@@ -421,6 +421,7 @@ class SemanticRuleExtractor:
             "என் பெய", "பெயரை", "என் ஊ", "ஊரை", "என் மாவட்ட", "மாவட்டத்தை",
             "இயற்கை விவசாயம் பிடிக்கும்", "farm profile", "profile", "farm memory",
             "my plots", "plot", "field", "budget", "my name", "my location",
+            "my district", "my village", "my place", "my town", "my language", "preferred language",
             "remember", "what do you remember", "farming history", "சாகுபடி வரலாறு",
             "prefer organic", "prefer drip", "language preference", "saved farm", "my preferences",
         ])
@@ -443,7 +444,7 @@ class SemanticRuleExtractor:
                     arguments={"target_type": "field", "clear_field": "budget"},
                     provider="rule_engine",
                 )
-            if has_any(["ஊர்", "ஊரை", "மாவட்டம்", "மாவட்டத்தை", "location"]) and not plot_nm:
+            if has_any(["ஊர்", "ஊரை", "மாவட்டம்", "மாவட்டத்தை", "location", "district", "village"]) and not plot_nm:
                 return IntentExtractionResult(
                     intent="delete_farm_memory",
                     tool_name="delete_farm_memory",
@@ -485,7 +486,12 @@ class SemanticRuleExtractor:
 
         # Collect / update / correct farmer profile, preferences, or plots
         is_memory_write = (
-            has_any(["என் பெய", "my name is", "call me", "என் ஊ", "my location", "பண்ணை பட்ஜெட்", "seasonal budget", "set budget", "நினைவில் கொள்", "நினைவில் வை", "remember that", "prefer organic", "prefer drip", "பிடிக்கும்"])
+            has_any([
+                "என் பெய", "my name is", "call me", "என் ஊ", "my location",
+                "my district", "my village", "i am from", "i'm from",
+                "பண்ணை பட்ஜெட்", "seasonal budget", "set budget", "நினைவில் கொள்",
+                "நினைவில் வை", "remember that", "prefer organic", "prefer drip", "பிடிக்கும்",
+            ])
             or (has_memory_target and not has_any(["செலவு", "விற்றேன்", "வித்தேன்", "விலை", "மழை", "வானிலை", "நோய்", "பூச்சி", "expense", "spent", "sold", "sale", "price", "weather", "rain", "pest", "disease"]))
             or (bool(_extract_plot_name(text)) and (has_any(["ஏக்கர்", "acre", "விதைத்தேன்", "planted", "sowing", "பட்ஜெட்", "budget", "மாற்று", "திருத்து", "சேர்", "add", "update", "change", "set"])))
         )
