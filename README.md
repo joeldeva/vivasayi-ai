@@ -6,7 +6,7 @@ Vivasayi AI is an accessible, cream-and-forest-green agricultural intelligence d
 
 ## ⚡ 1-Command Zero-Config Startup
 
-- **Live Deployed HTTPS App:** [`https://limits-cabin-motivated-knee.trycloudflare.com`](https://limits-cabin-motivated-knee.trycloudflare.com) (see [`DEPLOYMENT.md`](DEPLOYMENT.md) for infrastructure, uptime notes & permanent upgrade path)
+- **Live Deployed HTTPS App:** [`https://tutorials-diane-dogs-vocational.trycloudflare.com`](https://tutorials-diane-dogs-vocational.trycloudflare.com) (see [`DEPLOYMENT.md`](DEPLOYMENT.md) for infrastructure, uptime notes & permanent upgrade path)
 - **GitHub Repository:** [`https://github.com/joeldeva/vivasayi-ai`](https://github.com/joeldeva/vivasayi-ai)
 
 The entire stack starts cleanly with **no `.env` file, no API keys, and no manual setup**:

@@ -2,10 +2,10 @@
 
 ## 1. Live Public Deployment Details
 
-- **Public HTTPS Application URL:** `https://limits-cabin-motivated-knee.trycloudflare.com`
-- **Public WebSocket Endpoint:** `wss://limits-cabin-motivated-knee.trycloudflare.com/ws/speech`
-- **Health & Provider Status API:** `https://limits-cabin-motivated-knee.trycloudflare.com/api/health`
-- **Dashboard Snapshot API:** `https://limits-cabin-motivated-knee.trycloudflare.com/api/dashboard`
+- **Public HTTPS Application URL:** `https://tutorials-diane-dogs-vocational.trycloudflare.com`
+- **Public WebSocket Endpoint:** `wss://tutorials-diane-dogs-vocational.trycloudflare.com/ws/speech`
+- **Health & Provider Status API:** `https://tutorials-diane-dogs-vocational.trycloudflare.com/api/health`
+- **Dashboard Snapshot API:** `https://tutorials-diane-dogs-vocational.trycloudflare.com/api/dashboard`
 - **GitHub Repository:** [`https://github.com/joeldeva/vivasayi-ai`](https://github.com/joeldeva/vivasayi-ai)
 
 > [!IMPORTANT]
@@ -59,7 +59,7 @@ vivasayi-backend (FastAPI + single-worker Uvicorn :8000, healthy)
 
 ## 5. Production Test Verification Results (Fresh Incognito Session)
 
-Tested directly against `https://limits-cabin-motivated-knee.trycloudflare.com` with fresh incognito Chrome profiles and live WSS WebSocket clients:
+Tested directly against `https://tutorials-diane-dogs-vocational.trycloudflare.com` with fresh incognito Chrome profiles and live WSS WebSocket clients:
 
 1. **HTTPS & Security Headers:** `GET /` and `GET /api/health` returned `200 OK`, `X-Content-Type-Options: nosniff`, `Permissions-Policy: microphone=(self)`, `active_stt: "faster-whisper"`, `registered_tools_count: 27`, and blocked `https://evil.example.com` CORS requests.
 2. **WSS Full Voice Pipeline Over Edge Tunnel:**
