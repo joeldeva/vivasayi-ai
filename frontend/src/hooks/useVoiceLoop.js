@@ -19,10 +19,10 @@ import { useSpeechSynthesis } from './useSpeechSynthesis';
 
 // Spoken command patterns in English and Tamil
 const COMMAND_PATTERNS = {
-  stop: /\b(stop|halt|quit|exit|நிறுத்து|நில்|முடியும்|stop speaking)\b/i,
-  repeat: /\b(repeat|again|say again|once more|மீண்டும் சொல்லு|மீண்டும்|மறுபடியும்)\b/i,
-  continue: /\b(continue|proceed|keep going|தொடர்|தொடருங்கள்|பேசு)\b/i,
-  changeLang: /\b(change language|switch language|மொழி மாற்று|மொழி|speak in tamil|speak in english|தமிழில் பேசு|ஆங்கிலத்தில் பேசு)\b/i,
+  stop: /(?:\b(?:stop|halt|quit|exit|stop speaking)\b|நிறுத்து|நில்|முடியும்|रुको|रुकिए|बंद करो)/i,
+  repeat: /(?:\b(?:repeat|again|say again|once more)\b|மீண்டும் சொல்லு|மீண்டும்|மறுபடியும்|दोहराओ|फिर से बोलो)/i,
+  continue: /(?:\b(?:continue|proceed|keep going)\b|தொடர்|தொடருங்கள்|பேசு|जारी रखो|आगे बोलो)/i,
+  changeLang: /(?:\b(?:change language|switch language|speak in tamil|speak in english|speak in hindi)\b|மொழி மாற்று|தமிழில் பேசு|ஆங்கிலத்தில் பேசு|मुझे हिंदी में बोलो|हिंदी में बोलो|भाषा बदलो)/i,
 };
 
 function detectCommand(text) {
@@ -36,8 +36,9 @@ function detectCommand(text) {
 
 function detectTargetLanguage(text) {
   const lower = text.toLowerCase();
-  if (/\b(tamil|தமிழ்|தமிழில்)\b/i.test(lower)) return 'ta';
-  if (/\b(english|ஆங்கிலம்|ஆங்கிலத்தில்)\b/i.test(lower)) return 'en';
+  if (/\btamil\b|தமிழ்|தமிழில்/i.test(lower)) return 'ta';
+  if (/\bhindi\b|हिंदी|हिन्दी/i.test(lower)) return 'hi';
+  if (/\benglish\b|ஆங்கிலம்|ஆங்கிலத்தில்/i.test(lower)) return 'en';
   return 'auto';
 }
 
@@ -47,6 +48,8 @@ function getSpeechSynthesisLang(lang) {
       return 'ta-IN';
     case 'en':
       return 'en-US';
+    case 'hi':
+      return 'hi-IN';
     default:
       return 'en-US';
   }
@@ -80,7 +83,7 @@ export function useVoiceLoop() {
   const [partialTranscript, setPartialTranscript] = useState('');
   const [finalTranscript, setFinalTranscript] = useState('');
   const [assistantText, setAssistantText] = useState('');
-  const [currentLanguage, setCurrentLanguage] = useState('auto'); // 'auto' | 'ta' | 'en'
+  const [currentLanguage, setCurrentLanguage] = useState('auto'); // 'auto' | 'ta' | 'en' | 'hi'
   const [error, setError] = useState(null);
 
   // Provider tracking & reporting
@@ -309,7 +312,9 @@ export function useVoiceLoop() {
         const farewell =
           langRef.current === 'ta'
             ? 'வணக்கம், பின்னர் சந்திப்போம்!'
-            : 'Assistant paused. Tap the orb whenever you need me again.';
+            : langRef.current === 'hi'
+              ? 'सहायक रोक दिया गया है। दोबारा शुरू करने के लिए आवाज़ वाला बटन दबाएँ।'
+              : 'Assistant paused. Tap the orb whenever you need me again.';
         setAssistantText(farewell);
         speak(farewell, getSpeechSynthesisLang(langRef.current), () => {
           setState('idle');
@@ -323,7 +328,9 @@ export function useVoiceLoop() {
           lastResponseRef.current ||
           (langRef.current === 'ta'
             ? 'மீண்டும் சொல்ல எதுவும் இல்லை.'
-            : 'There is nothing to repeat yet.');
+            : langRef.current === 'hi'
+              ? 'अभी दोहराने के लिए कुछ नहीं है।'
+              : 'There is nothing to repeat yet.');
         speakAndResume(textToRepeat, langRef.current);
         return;
       }
@@ -332,7 +339,9 @@ export function useVoiceLoop() {
         const prompt =
           langRef.current === 'ta'
             ? 'நான் தயாராக உள்ளேன். உங்கள் விவசாயக் கேள்வியைக் கேளுங்கள்.'
-            : 'Listening. How can I help with your crops or farm today?';
+            : langRef.current === 'hi'
+              ? 'मैं सुन रहा हूँ। आज आपकी फसल या खेत में कैसे मदद करूँ?'
+              : 'Listening. How can I help with your crops or farm today?';
         setAssistantText(prompt);
         speakAndResume(prompt, langRef.current);
         return;
@@ -362,7 +371,9 @@ export function useVoiceLoop() {
         const notify =
           newLang === 'ta'
             ? 'மொழி தமிழுக்கு மாற்றப்பட்டது. என்ன உதவி வேண்டும்?'
-            : 'Language switched to English. How can I assist you?';
+            : newLang === 'hi'
+              ? 'भाषा हिन्दी में बदल गई है। मैं आपकी कैसे मदद करूँ?'
+              : 'Language switched to English. How can I assist you?';
 
         setAssistantText(notify);
         lastResponseRef.current = notify;
@@ -384,7 +395,9 @@ export function useVoiceLoop() {
         const offlineMsg =
           (language || langRef.current) === 'ta'
             ? 'பின்புல சேவையகத்துடன் இணைப்பு துண்டிக்கப்பட்டுள்ளது. இணையம் அல்லது சேவையகத்தைச் சரிபார்க்கவும்.'
-            : 'Backend speech server is offline. Unable to run farm tools or fabricate responses.';
+            : (language || langRef.current) === 'hi'
+              ? 'बैकएंड आवाज़ सेवा ऑफ़लाइन है। खेत के टूल अभी नहीं चल सकते।'
+              : 'Backend speech server is offline. Unable to run farm tools or fabricate responses.';
         setError(offlineMsg);
         setAssistantText(offlineMsg);
         setState('speaking');

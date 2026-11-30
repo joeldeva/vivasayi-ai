@@ -429,6 +429,97 @@ class SemanticRuleExtractor:
                     provider="rule_engine",
                 )
 
+        # High-confidence spoken workflow phrases must win over broad crop and
+        # farm-memory vocabulary. These routes are intentionally narrow and
+        # preserve all writes behind the registry confirmation gate.
+        if has_any(["show my recent farm activities", "show recent farm activities", "farm activity history", "farm diary history"]):
+            return IntentExtractionResult(
+                intent="get_farm_activities", tool_name="get_farm_activities",
+                arguments={"limit": 5}, provider="rule_engine",
+            )
+
+        if has_any(["log that", "record that", "completed paddy weeding", "completed weeding", "farm diary entry"]):
+            return IntentExtractionResult(
+                intent="log_farm_activity", tool_name="log_farm_activity",
+                arguments={"activity": text, "crop": _extract_crop(text, context)}, provider="rule_engine",
+            )
+
+        if has_any(["financial summary", "farm financial summary", "farm accounts summary"]):
+            return IntentExtractionResult(
+                intent="get_financial_summary", tool_name="get_financial_summary",
+                arguments={"days": 30}, provider="rule_engine",
+            )
+
+        if has_any(["analyze profit", "analyse profit", "profit and break-even", "profit and loss", "break-even for my"]):
+            crop = extract_crop_from_text(text) or context.last_crop
+            return IntentExtractionResult(
+                intent="analyze_farm_profit", tool_name="analyze_farm_profit",
+                arguments={"crop": crop, "chart_focus": "overview"} if crop else {"chart_focus": "overview"},
+                provider="rule_engine",
+            )
+
+        if (
+            has_any(["record", "received", "payment"])
+            and has_any(["received from", "payment from", "received payment", "paid towards", "balance payment"])
+            and _extract_amount(text) is not None
+        ):
+            args = {"payment_amount": _extract_amount(text), "payment_date": parse_transaction_date(text)}
+            buyer = extract_buyer_name(text)
+            crop = extract_crop_from_text(text)
+            if buyer:
+                args["buyer"] = buyer
+            if crop:
+                args["crop"] = crop
+            return IntentExtractionResult(
+                intent="record_sale_payment", tool_name="record_sale_payment",
+                arguments=args, provider="rule_engine",
+            )
+
+        if has_any(["show unpaid", "show partially paid", "show pending sales", "list unpaid", "partially paid paddy sales"]):
+            crop = extract_crop_from_text(text)
+            args = {"limit": 25, "payment_status_filter": "unpaid_or_partial"}
+            if crop:
+                args["crop"] = crop
+            return IntentExtractionResult(
+                intent="query_sales_revenue", tool_name="query_sales_revenue",
+                arguments=args, provider="rule_engine",
+            )
+
+        if has_any(["show all my", "show my", "list my"]) and has_any(["expense", "expenses"]):
+            crop = extract_crop_from_text(text)
+            return IntentExtractionResult(
+                intent="query_expenses", tool_name="query_expenses",
+                arguments={"limit": 25, **({"crop": crop} if crop else {})}, provider="rule_engine",
+            )
+
+        if has_any(["leaf blast", "blast disease", "source-grounded advice", "source grounded advice"]):
+            crop = _extract_crop(text, context)
+            location = _extract_district(text, context)
+            stage = _extract_growth_stage(text, context)
+            args = {"query": text}
+            if crop:
+                args["crop"] = crop
+            if location:
+                args["location"] = location
+            if stage:
+                args["growth_stage"] = stage
+            return IntentExtractionResult(
+                intent="get_crop_advisory", tool_name="get_crop_advisory",
+                arguments=args, provider="rule_engine",
+            )
+
+        if (
+            not is_household_utterance(text)
+            and _extract_amount(text) is not None
+            and has_any(["i spent", "spent ", "record one farm", "farm expense"])
+        ):
+            parsed_batch = extract_multiple_expenses(text, session_crop=context.last_crop)
+            return IntentExtractionResult(
+                intent="record_expenses_batch", tool_name="record_expenses_batch",
+                arguments={"entries": parsed_batch["entries"], "ambiguous": parsed_batch["ambiguous"]},
+                provider="rule_engine",
+            )
+
         # 1A-Memory. Persistent Farm Memory: Delete, Retrieve, Collect, Update & Correct
         has_memory_target = has_any([
             "சுயவிவர", "நினைவக", "பண்ணை விவர", "வயல்", "தோட்டம்", "பட்ஜெட்",
@@ -1235,6 +1326,10 @@ async def extract_intent_with_llm(
             "query_sales_revenue",
             "record_household_expense",
             "query_household_finances",
+            "log_farm_activity",
+            "get_farm_activities",
+            "get_crop_advisory",
+            "get_financial_summary",
             "analyze_farm_profit",
             "update_farm_memory",
             "get_farm_memory",
@@ -1358,12 +1453,13 @@ async def synthesize_grounded_spoken_response(
     confirmations, and errors 100% deterministic. Falls back seamlessly if Gemini is absent or throttled.
     """
     base_text = synthesize_spoken_response(tool_result, language=language)
+    eligible_category = tool_result.category in ("rag", "advisory", "weather", "market") or language == "hi"
     if (
         not is_gemini_configured()
         or not tool_result.success
         or tool_result.status != "success"
         or tool_result.pending_action
-        or tool_result.category not in ("rag", "advisory", "weather", "market")
+        or not eligible_category
         or not isinstance(tool_result.data, dict)
         or not tool_result.data
     ):

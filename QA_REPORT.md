@@ -7,7 +7,7 @@ Scope: zero-key and configured Docker startup, real audio, AI/tool execution, pe
 
 The application is launchable with one command and remains useful without credentials. The final no-`.env` gate started both containers, served the UI with HTTP 200, exposed all 27 tools, selected cached local Faster-Whisper, and reported Gemini, Wispr, and AGMARKNET as `Key not set`. The configured cloud profile used real Gemini Audio and Gemini NLU credentials without exposing them to the browser.
 
-Automated result: **56/56 backend tests passed**, the Vite production build passed, and Chrome DevTools automation passed at **390×844** and **1440×1200** with no horizontal overflow, undersized buttons, or runtime errors.
+Automated result: **58/58 backend tests passed**, the Vite production build passed, and Chrome DevTools automation passed at **390×844** and **1440×900** with no horizontal overflow, undersized buttons, or runtime errors. Both browser runs also verified all four language modes, a Hindi UI transition, microphone activation, and the absence of farmer-facing technical diagnostics.
 
 ## 2. Feature-wise results
 
@@ -17,19 +17,19 @@ Automated result: **56/56 backend tests passed**, the Vite production build pass
 | Local STT discovery and inference | Pass | Cached `Systran/faster-whisper-tiny` was discovered and transcribed recorded WAV audio to “What is the weather in Tanjavur today?” |
 | Gemini Audio cloud STT | Pass | `gemini-3.1-flash-lite-preview` transcribed recorded English and Tanglish WAV audio through the real WebSocket path. |
 | Wispr Flow | Graceful unavailable | No local key was available. The service reports and announces `Key not set`; local/Gemini/Web Speech alternatives continue. |
-| English/Tanglish recognition | Pass | Real generated recordings were sent as 16 kHz PCM. Tanglish output `nella ... urea ... 2 acres` resolved to paddy and executed `calculate_fertilizer`. |
-| Tamil recognition | Partial | Tamil-script and Tanglish NLU paths are covered automatically; a native Tamil recording was not available on this Windows host (only English SAPI voices installed). |
+| English/Tanglish recognition | Pass with physical-mic note | Clean recorded 16 kHz PCM passed through Gemini. Tanglish output `nella ... urea ... 2 acres` resolved to paddy and executed `calculate_fertilizer`. A physical Realtek microphone capture reached Gemini successfully, but the speaker-to-microphone phrase was transcribed inaccurately; this acoustic result is not claimed as a pass. |
+| Tamil/Hindi/Indian-language modes | Partial | Tamil-script, Hindi response language, and Tanglish NLU paths are covered automatically. Browser automation verified All Indian Languages, தமிழ், English, and हिन्दी selection. Native farmer recordings in Tamil/Hindi were not available on this Windows host. |
 | Continuous voice loop | Pass | Browser automation activated the microphone with a fake device and observed `Voice assistant is listening`; paused/listening/thinking/speaking/error states, automatic resume, stop/repeat/continue, and anti-echo cooldown are implemented. |
 | Multi-intent execution | Pass | Explicit sequences execute up to three safe read-only tools in spoken order and return multiple grounded cards; financial mutations remain single-action and confirmed. |
 | Crop advisory RAG | Pass | SQLite FTS5 retrieval, TNAU citations, slot filling, dosage grounding, and unknown-symptom refusal tests passed. |
 | Weather | Pass | Real Open-Meteo calls, TN location disambiguation, cache freshness/staleness, and weather-to-farm implications passed. |
-| Market | Pass | Local zero-key mode uses an attributed dated snapshot. Railway reports a configured data.gov.in key; live parsing and fallback behavior are tested. |
+| Market | Partial — external API unavailable | Local zero-key mode uses an attributed dated snapshot. Railway reports a configured data.gov.in key, but actual data.gov.in requests timed out and the legacy resource currently has no API. The UI correctly labels `API UNAVAILABLE • SNAPSHOT (2026-11-28)`; no fallback is presented as live. |
 | Expenses | Pass | Multi-entry extraction, different categories/dates, clarification, confirmation, duplicate prevention, correction, deletion, undo, and summaries passed. |
 | Sales/payments | Pass | Deterministic totals, partial payments, receivables, correction confirmation, and unpaid filters passed. |
 | Profit/loss/break-even | Pass | Crop P&L, margin, realized cash, booked revenue, projections, missing-cost warnings, and break-even calculations passed. |
 | Farm memory | Pass | Profile, plot, acreage, activity, corrections, and hydration persist in the Docker volume. |
 | Session isolation | Pass | Each opaque farmer session uses a separate SQLite file. A live test wrote ₹321 in session A and observed ₹0 in session B. Private HTTP reads reject missing/invalid session IDs. |
-| Dashboard/UI | Pass with localization note | All seven tabs activated on desktop/mobile, tool results navigate automatically, no overflow or small touch targets remained. Several deep result cards still use bilingual labels; see limitations. |
+| Dashboard/UI | Pass with localization note | All seven tabs activated on desktop/mobile, tool results navigate automatically, no overflow or small touch targets remained. Technical provider tags and diagnostics were removed; the compact language selector changes major UI/navigation strings. Several deep result cards still use bilingual labels; see limitations. |
 
 ## 3. Bugs found and fixed
 
@@ -47,12 +47,15 @@ Automated result: **56/56 backend tests passed**, the Vite production build pass
 12. Farmer records were shared globally. A backward-compatible database-per-session boundary now isolates HTTP and WebSocket operations while retaining the legacy database untouched.
 13. Mobile language/date buttons were below 44 px. All automated touch-target checks now pass.
 14. `PROGRESS.md` contained a mixed UTF-8/UTF-16 tail. It was normalized to UTF-8.
+15. Production phrases for activity history/logging, expense lists/batches, financial summaries, profit, sale payments, unpaid sales, and blast advisory were captured by broader intents. Narrow deterministic precedence now routes those observed phrases to their actual backend tools, with regression tests.
+16. Tamil and English labels were shown together and provider diagnostics crowded the farmer header. The technical tags/panel were removed and replaced with one accessible All Indian Languages / Tamil / English / Hindi selector.
+17. The browser QA language check queried React state before the menu rendered. It now waits for the menu, selects Hindi, and asserts the localized heading and voice state.
 
 ## 4. Automated and manual evidence
 
-- `python -m unittest discover -s tests -v`: **56 passed in 33.691 s**, 0 failed, 0 skipped.
-- `npm run build`: **39 modules**, JS 351.75 kB (97.10 kB gzip), CSS 33.04 kB (6.45 kB gzip).
-- `python scripts/browser_qa.py`: mobile and desktop passed; seven tabs, microphone activation, overflow, 44 px targets, and browser errors checked.
+- `python -m unittest discover -s tests -v`: **58 passed in 31.878 s**, 0 failed, 0 skipped.
+- `npm run build`: **39 modules**, JS 351.41 kB (97.82 kB gzip), CSS 32.28 kB (6.40 kB gzip).
+- `python scripts/browser_qa.py`: 390×844 and 1440×900 passed; seven tabs, four language modes, Hindi UI, hidden diagnostics, microphone activation, overflow, 44 px targets, and browser errors checked.
 - No-key Docker gate: `backend,frontend` running; health `ok`; Faster-Whisper active; all missing keys `Key not set`; UI 200.
 - Configured cloud-profile audio: Gemini transcript exact English weather question; Tanglish fertilizer request executed successfully.
 - Security socket test: hostile origin rejected with HTTP 403; 65,537-byte chunk rejected as too large.
@@ -67,18 +70,18 @@ Screenshots:
 | Environment | STT | NLU | Weather | Market | TTS |
 |---|---|---|---|---|---|
 | No-key local Docker | Cached Faster-Whisper | Semantic rules; optional Ollama | Live Open-Meteo with cache | Attributed dated snapshot (`Key not set`) | Browser SpeechSynthesis |
-| Configured cloud/Railway | Gemini Audio `gemini-3.1-flash-lite-preview` | Gemini `gemini-3-flash-preview`, deterministic fallback | Live Open-Meteo | data.gov.in/AGMARKNET when Railway key is valid | Browser SpeechSynthesis |
+| Configured cloud/Railway | Gemini Audio `gemini-3.1-flash-lite-preview` | Gemini `gemini-3-flash-preview`, deterministic fallback | Live Open-Meteo | Key configured; official endpoint unavailable during final audit, so labeled dated snapshot active | Browser SpeechSynthesis |
 | Optional | Wispr Flow when a valid key exists | Ollama `qwen3.5:4b` | — | User-provided CSV/JSON snapshot | Native OS Tamil voice when installed |
 
 ## 6. Remaining limitations and dependencies
 
-1. No physical Tamil speaker recording was available on the audit host. Tamil text/NLU/RAG tests pass, but native Tamil acoustic quality should be field-tested with multiple farmers and microphones.
+1. No physical Tamil/Hindi farmer recording was available on the audit host. Text/NLU/RAG tests pass, but native acoustic quality should be field-tested with multiple farmers and microphones. The physical English microphone path reached Gemini, but a speaker-playback capture was recognized inaccurately.
 2. Native Tamil TTS quality depends on the device/browser voice pack. The host only had Microsoft English voices; the app reports the fallback honestly.
 3. Deep dashboard result cards are still partly bilingual. Navigation, status, title, date controls, and guidance follow the selected language, but full per-string Tamil/English localization remains incomplete.
 4. Anonymous session IDs isolate browser data but are not user accounts. Clearing browser storage creates a new farm session. Multi-device identity/recovery requires authentication, which was not added because it would change onboarding and require an approved identity provider.
 5. The preserved pre-isolation database remains at `/app/data/vivasayi.db`; new sessions live under `/app/data/sessions/`. See `DEPLOYMENT.md` before migrating legacy records.
 6. Wispr Flow could not be live-tested without a valid Wispr key. Its proxy path and graceful isolation remain covered by code/tests.
-7. External Gemini, Open-Meteo, data.gov.in, browser speech services, and Railway availability/quota remain external dependencies.
+7. External Gemini, Open-Meteo, data.gov.in, browser speech services, and Railway availability/quota remain external dependencies. In particular, data.gov.in timed out during final verification and its legacy AGMARKNET resource page reports no API, so current live-price availability cannot be claimed.
 
 ## 7. Exact startup instructions
 

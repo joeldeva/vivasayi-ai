@@ -262,6 +262,33 @@ class TestEndToEndSystem(unittest.TestCase):
         self.assertEqual(parsed.arguments.get("crop"), "paddy")
         self.assertEqual(parsed.arguments.get("acreage"), 2.0)
 
+    def test_07_real_conversation_phrases_preempt_broad_crop_and_memory_routes(self):
+        """Production QA phrases must select their exact workflow deterministically."""
+        cases = {
+            "Log that I completed paddy weeding today": "log_farm_activity",
+            "Show my recent farm activities": "get_farm_activities",
+            "Show all my paddy expenses": "query_expenses",
+            "Give me my farm financial summary for 30 days": "get_financial_summary",
+            "Record 2000 rupees received from Kumar for the paddy sale": "record_sale_payment",
+            "Show unpaid and partially paid paddy sales": "query_sales_revenue",
+            "Give source-grounded advice for paddy leaf blast in Thanjavur at vegetative stage": "get_crop_advisory",
+            "Analyze profit and break-even for my paddy farm": "analyze_farm_profit",
+            "I spent 120 rupees on urea and 80 rupees on farm labor for paddy today": "record_expenses_batch",
+        }
+        ctx = SessionContext(last_crop="paddy", last_district="Thanjavur")
+        for phrase, expected in cases.items():
+            parsed = SemanticRuleExtractor.parse(phrase, ctx.model_copy(deep=True))
+            self.assertEqual(parsed.tool_name, expected, phrase)
+
+    def test_08_hindi_language_is_preserved_for_tool_responses(self):
+        async def scenario():
+            response = await execute_farmer_command(
+                "थंजावुर का मौसम बताओ", "hi", SessionContext(), "gemini", "Gemini Audio"
+            )
+            self.assertEqual(response["language"], "hi")
+
+        asyncio.run(scenario())
+
 
 if __name__ == "__main__":
     unittest.main()

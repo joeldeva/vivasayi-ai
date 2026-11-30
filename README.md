@@ -1,6 +1,6 @@
 # 🌾 Vivasayi AI — Voice-First Agricultural Assistant & Farm Dashboard
 
-Vivasayi AI is an accessible, cream-and-forest-green agricultural intelligence dashboard built for farmers in Tamil Nadu and India. After one initial microphone permission tap, every dashboard view, filter, date range, agronomic query, bookkeeping entry, and financial calculation works **100% by voice alone** across **Tamil**, **English**, and **Tanglish**.
+Vivasayi AI is an accessible, cream-and-forest-green agricultural intelligence dashboard built for farmers in Tamil Nadu and India. After one initial microphone permission tap, every dashboard view, filter, date range, agronomic query, bookkeeping entry, and financial calculation works **100% by voice alone**. The compact selector supports **All Indian Languages** (Gemini auto-detection), **Tamil**, **English**, and **Hindi**; Tanglish remains supported in auto/Tamil mode.
 
 ---
 
@@ -22,7 +22,7 @@ docker compose up --build
 - **Registered Tools Inspection:** [`http://localhost:8000/tools`](http://localhost:8000/tools)
 - **Dashboard Snapshot API:** `/api/dashboard` (private; the UI supplies its opaque farmer-session header)
 
-Optional environment variables are documented in [`.env.example`](.env.example). Missing API keys **never** crash the application; they report `"Key not set"` honestly on screen and by voice while all independent features continue operating.
+Optional environment variables are documented in [`.env.example`](.env.example). Missing API keys **never** crash the application; affected actions announce `"Key not set"` and `/health` reports it for operators while all independent features continue operating. Provider diagnostics are intentionally hidden from the main farmer interface.
 
 ---
 
@@ -38,7 +38,7 @@ Optional environment variables are documented in [`.env.example`](.env.example).
 | **Sales & Revenue Tracking** | **Available** (partial payments, buyer balances, farm vs household isolation) | Full payment history via `vivasayi_data` | 100% offline SQLite storage & deterministic balances |
 | **Deterministic Profit Engine** | **Available** (crop-wise P&L, margin %, break-even price, cash flow, receivables) | Connects live/snapshot AGMARKNET rates for `[PROJECTION]` proceeds | Clearly flags missing recorded costs (`₹0` never replaced by guesses) |
 | **Weather Intelligence** | **Available** via [Open-Meteo](https://open-meteo.com/) (no API key required; 38 TN districts + disambiguation) | Timestamped SQLite cache (`weather_cache`, 30m TTL) | Serves labeled `CACHED (STALE Xm AGO)` or labeled seasonal climate estimate if offline |
-| **Mandi Market Prices** | **Attributed Dated Snapshot** (`2026-11-28`, `"Key not set"` banner & speech notice) | **Live AGMARKNET API** (`data.gov.in`) when `DATA_GOV_API_KEY` is provided | Supports user-placed CSV/JSON snapshots in `backend/app/data/`; never fabricates live prices |
+| **Mandi Market Prices** | **Attributed Dated Snapshot** (`2026-11-28`, `"Key not set"` banner & speech notice) | **Live AGMARKNET API** (`data.gov.in`) when its published resource is responding and `DATA_GOV_API_KEY` is provided | API timeouts/unavailable resources fall back to a visibly dated snapshot; supports user-placed CSV/JSON snapshots and never fabricates live prices |
 | **Crop Advisory RAG (FTS5)** | **Available** (offline SQLite FTS5 BM25 over verified TNAU & Tamil Agri corpora) | Multi-turn voice slot-filling (crop, location, growth stage) | Refuses to guess dosages for unknown symptoms; refers farmer to Kisan Call Centre (`1800-180-1551`) |
 | **7-View Voice Dashboard** | **Available** (`Overview`, `Crop Advisory`, `Weather`, `Market`, `Expenses`, `Revenue`, `Profit`) | Auto-navigates view & updates filters/charts per tool result | Real DB & attributed datasets only |
 | **Farmer Session Isolation** | **Available** through a cryptographically random browser session ID | HTTP and WebSocket operations use the same isolated database file | Clearing browser storage starts a new farm; full cross-device identity requires future authentication |
@@ -90,7 +90,7 @@ WISPR/
 │   │   │   ├── AgriculturalCard.jsx         # Rich contextual result cards & tables
 │   │   │   ├── DashboardNav.jsx             # 7-view nav & voice filter/date-range bar
 │   │   │   ├── DashboardViews.jsx           # Cream & forest-green view panels & charts
-│   │   │   ├── LanguageBadge.jsx            # Auto / தமிழ் / English selector
+│   │   │   ├── LanguageBadge.jsx            # All Indian / தமிழ் / English / हिन्दी selector
 │   │   │   ├── StatusIndicator.jsx          # High-visibility listening/thinking/speaking state
 │   │   │   ├── Transcript.jsx               # Live STT & response readout
 │   │   │   └── VoiceOrb.jsx                 # Single-tap activation & state orb
@@ -103,7 +103,7 @@ WISPR/
 │   ├── Dockerfile
 │   └── nginx.conf
 ├── scripts/browser_qa.py                    # Chrome DevTools mobile/desktop smoke automation
-├── tests/                                   # 56 automated backend/Gemini/NLU/RAG/security/E2E tests
+├── tests/                                   # 58 automated backend/Gemini/NLU/RAG/security/E2E tests
 ├── ARCHITECTURE.md                          # Detailed architecture & data flow documentation
 ├── DEMO_SCRIPT.md                           # Step-by-step Tamil/Tanglish/English walkthrough
 ├── DEPLOYMENT.md                            # Public deployment, cloud profile & ops documentation
@@ -119,7 +119,7 @@ WISPR/
 ## 🧪 Running Automated Tests
 
 ```bash
-# Backend + Gemini + NLU + Tool + RAG + security + Dashboard + E2E suite (56 tests)
+# Backend + Gemini + NLU + Tool + RAG + security + Dashboard + E2E suite (58 tests)
 python -m unittest discover -s tests -v
 
 # Lightweight cloud Docker profile build & startup (no local Whisper/Ollama required)
@@ -142,8 +142,8 @@ The prior single-farm database is **not moved or deleted**. It remains at `/app/
 
 1. Create/sign in to a free account at [data.gov.in](https://data.gov.in/).
 2. Open the [AGMARKNET daily mandi price dataset](https://data.gov.in/catalog/current-daily-price-various-commodities-various-markets-mandi) and obtain an API key from the platform dashboard.
-3. Set `DATA_GOV_API_KEY` in `.env` locally or as a Railway secret. Keep `DATA_GOV_RESOURCE_ID=9ef84268-d588-465a-a308-a864a43d0070` unless the official dataset changes.
-4. Restart and verify `/health` reports `data_gov_key_status: configured`; confirm the Market view labels results `LIVE API` with source and arrival date.
+3. Set `DATA_GOV_API_KEY` in `.env` locally or as a Railway secret. Keep `DATA_GOV_RESOURCE_ID=9ef84268-d588-465a-a308-a864a43d0070` unless the official dataset publishes a replacement API identifier.
+4. Restart and verify `/health` reports `data_gov_key_status: configured`. A configured key proves configuration only: confirm the Market view itself labels results `LIVE API` with source and arrival date. If data.gov.in times out or withdraws the resource, Vivasayi AI explicitly labels and serves the dated snapshot instead.
 
 ---
 

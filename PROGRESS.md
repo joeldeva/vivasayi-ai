@@ -12,8 +12,8 @@ This document tracks implementation status, verification results, and acceptance
 | **Discover & Reuse Local Models First** | ✅ Completed | Implemented model discovery scanning `WHISPER_MODEL_PATH`, HuggingFace hub cache (`models--Systran--faster-whisper-*`), and local project directories before downloading |
 | **Optional Wispr Flow Cloud STT** | ✅ Completed | Retained official Wispr Flow WebSocket provider (`wss://platform-api.wisprflow.ai`) activated when `WISPR_API_KEY` is present |
 | **Web Speech API Fallback** | ✅ Completed | Browser-native `SpeechRecognition` retained as secondary/offline fallback |
-| **Honest Provider Reporting** | ✅ Completed | Real active provider (`Faster-Whisper`, `Wispr Flow`, or `Web Speech Fallback`) displayed accurately in UI badges; fallback usage is never misrepresented |
-| **Tamil, English & Tanglish Support** | ✅ Completed | Full support for Tamil (`ta`), English (`en`), and Tanglish code-mixed speech with Whisper auto-detection |
+| **Honest Provider Reporting** | ✅ Completed | Real active provider (`Faster-Whisper`, Gemini Audio, Wispr Flow, or Web Speech fallback) remains available through `/health`; technical provider tags are hidden from the farmer UI and fallback usage is never misrepresented |
+| **Indian-Language Selection** | ✅ Completed | Compact All Indian Languages (`auto`), Tamil (`ta`), English (`en`), and Hindi (`hi`) selector; Tanglish code-mixed speech remains supported and Gemini auto mode can detect other Indian languages |
 | **Tamil TTS Voice & Engine Detection** | ✅ Completed | Scans available browser voices for native Tamil TTS (e.g. Google தமிழ், Microsoft Valluvar); reports fallback status if native Tamil TTS is unavailable |
 | **Anti-Self-Transcription** | ✅ Completed | Microphone state-gated muting during TTS + 350ms acoustic cooldown + hardware WebRTC echo cancellation |
 | **Hands-Free Conversation Continuation** | ✅ Completed | Automatically resumes active listening after TTS playback ends; supports spoken commands: `stop`, `repeat`, `continue`, `change language` |
@@ -40,7 +40,7 @@ This document tracks implementation status, verification results, and acceptance
 | **Strict Non-Hallucination Guardrails** | ✅ Completed | Never invents diagnoses or chemical dosages; unknown symptoms return verified disclaimer with Kisan Call Centre (1800-180-1551) referral |
 | **Structured UI Response Protocol** | ✅ Completed | WebSocket response protocol sending typed `ui_card`, `ui_view`, and `view_filters` payloads; frontend auto-navigates across 7 views and renders contextual cards, charts, and tables |
 | **Accessible Voice Dashboard (7 Views)** | ✅ Completed | Cream & forest-green responsive dashboard (`Overview`, `Crop Advisory`, `Weather`, `Market`, `Expenses`, `Revenue`, `Profit`) with large accessible typography, listening/speaking indicators, reused `VoiceOrb`/`AgriculturalCard`, and 100% voice-controlled navigation, filters, and date ranges (`navigate_dashboard`, `/dashboard`) |
-| **Unit & Integration Test Suite** | ✅ Completed | 56 automated tests across Gemini, NLU, tools, RAG, finance, sessions, security, dashboard, and E2E behavior passing |
+| **Unit & Integration Test Suite** | ✅ Completed | 58 automated tests across Gemini, NLU, tools, RAG, finance, sessions, security, dashboard, and E2E behavior passing |
 | **Google Gemini (`google-genai`) Primary LLM & Cloud STT** | ✅ Completed | Official SDK with `gemini-3-flash-preview` NLU/tool calling and `gemini-3.1-flash-lite-preview` audio, plus Ollama, local Whisper, Web Speech, and deterministic fallbacks |
 | **Independent Farmer Sessions** | ✅ Completed | Validated opaque IDs bind HTTP + WebSocket operations to isolated `/app/data/sessions/<id>.db` files; the legacy DB remains untouched |
 | **Permanent Storage in AGENTS.md** | ✅ Completed | Mandatory requirements permanently recorded in `AGENTS.md` |
@@ -66,8 +66,8 @@ This document tracks implementation status, verification results, and acceptance
 - [x] Backend health endpoint verified (`GET http://localhost:8000/health` $\rightarrow$ `{"status":"ok","registered_tools_count":27}`)
 - [x] Nginx reverse proxy to API verified (`GET http://localhost:5173/api/health` $\rightarrow$ 200 OK)
 - [x] Registered tools endpoint verified (`GET http://localhost:8000/tools` $\rightarrow$ 27 tools returned)
-- [x] Full suite passed: 56 tests in 33.691s, 0 failures, 0 errors, 0 skips
-- [x] Chrome DevTools browser QA passed at 390×844 and 1440×1200: 7 tabs, mic activation, no overflow, no undersized buttons, no runtime errors
+- [x] Full suite passed: 58 tests in 31.878s, 0 failures, 0 errors, 0 skips
+- [x] Chrome DevTools browser QA passed at 390×844 and 1440×900: 7 tabs, four language modes, Hindi UI switch, mic activation, no technical tags, no overflow, no undersized buttons, no runtime errors
 - [x] Real recorded audio passed through local Faster-Whisper and configured Gemini Audio WebSocket paths
 - [x] Session isolation verified in unit and live Docker tests (session A ₹321; session B ₹0)
 - [x] Production-readiness QA, security, calculation-bound & mobile/desktop UI audit completed (documented in `QA_REPORT.md`)
@@ -90,13 +90,19 @@ This document tracks implementation status, verification results, and acceptance
 - [x] TNAU fertilizer calculation verified
 - [x] Two-step financial confirmation flow verified via live WebSocket
 - [x] Database volume persistence verified for session-scoped financial records (`X-Vivasayi-Session` required)
-- [x] Honest active provider badge display verified
+- [x] Honest operator provider status verified at `/health`; technical provider badges removed from the farmer interface
 - [x] Native Tamil TTS voice scanning verified in frontend
 - [x] Clean WebSocket disconnect handling verified without uncaught exceptions
 
 ---
 
 ## 📝 Recent Activity Log
+
+- **Farmer UI language cleanup:** Removed STT/TTS/NLU/Wispr diagnostic tags and the developer diagnostics panel from the main interface. Added an accessible All Indian Languages / தமிழ் / English / हिन्दी selector and localized the title, voice state, primary navigation, date filters, and guidance in Hindi.
+- **Production intent-routing repair:** Reproduced real Railway misroutes across the 27-tool matrix and added narrow deterministic precedence for farm activities, financial summaries, profit/break-even, payment receipt, unpaid sales, expense queries, batch expenses, and source-grounded crop advisory. Added regression coverage for all observed phrases.
+- **Real provider and microphone audit:** Exercised configured Gemini NLU and Gemini Audio through Railway and sent a physical Realtek microphone capture through the live audio WebSocket. The hardware path completed, while speaker-to-microphone English recognition was inaccurate and remains documented as a field-quality limitation rather than marked as passing.
+- **AGMARKNET availability audit:** Confirmed Railway holds the data.gov.in configuration, but the published endpoint timed out and the legacy resource page reports no active API. Market responses therefore retain the explicit `API UNAVAILABLE • SNAPSHOT (2026-11-28)` label instead of claiming live data.
+- **Final zero-key and browser gates:** Rebuilt both containers with the root `.env` moved aside, confirmed healthy frontend/backend, local discovered Faster-Whisper, 27 registered tools, and all external credentials reported `Key not set`; the persistent Docker volumes were preserved.
 
 - **Source-Grounded Crop Advisory RAG:** Created `backend/app/rag/corpus.py` incorporating verified agronomic advisories from TNAU Agritech Portal (`agritech.tnau.ac.in`) and the Tamil Agricultural Advisory Dataset (`tamil_agri_advisory_qa`) by Vinod Anbalagan.
 - **SQLite FTS5 Full-Text Indexer:** Implemented `backend/app/rag/fts_indexer.py` with Unicode tokenization, BM25 ranking, and stopword filtering.
@@ -124,4 +130,4 @@ This document tracks implementation status, verification results, and acceptance
 
 - **Railway Free Plan Cloud Deployment:** Created single-container `Dockerfile.railway` (Node 20 Alpine build + Python 3.10-slim runtime, React SPA + FastAPI in one image), provisioned Railway project `vivasayi-ai` with persistent `vivasayi-data` volume (500 MB at `/app/data`), configured Gemini Flash NLU (`gemini-3-flash-preview`) and Gemini Audio STT (`gemini-3.1-flash-lite-preview`) as the cloud-native inference stack (no local Whisper/Ollama), set all 12 production env vars securely via Railway secret store, generated public HTTPS domain (`https://vivasayi-ai-production.up.railway.app`), connected GitHub auto-deploy from `joeldeva/vivasayi-ai@master`, verified healthcheck (`/health` → 200 OK, `gemini_model: gemini-3-flash-preview`, 27 tools, 57 MB RAM), confirmed `active_llm_model: Gemini (gemini-3-flash-preview)` in live health API, all 9 WSS command flows tested, DB persistence confirmed on Railway volume, security headers and CORS lockdown verified from external origin. Updated `DEPLOYMENT.md`, `README.md`, and `PROGRESS.md` with Railway as the primary production deployment.
 
-- **2026-11-30 Production Readiness Pass:** Fixed Gemini audio model selection, real audio vocabulary, weather/date routing, multi-intent read operations, confirmation gates for all financial edits/deletes/payments, adaptive VAD and mic-state accuracy, WebSocket origin/payload limits, 44 px touch targets, private session-scoped persistence, and health metadata. Verified 56 tests, two browser viewports, configured Gemini audio, isolated live writes, and a final no-`.env` Docker build. Full evidence is in `QA_REPORT.md` and `FINAL_REPORT.md`.
+- **2026-11-30 Production Readiness Pass:** Fixed Gemini audio model selection, real audio vocabulary, weather/date routing, multi-intent read operations, confirmation gates for all financial edits/deletes/payments, adaptive VAD and mic-state accuracy, WebSocket origin/payload limits, 44 px touch targets, private session-scoped persistence, and health metadata. Verified 58 tests, two browser viewports, configured Gemini audio, isolated live writes, and a final no-`.env` Docker build. Full evidence is in `QA_REPORT.md` and `FINAL_REPORT.md`.

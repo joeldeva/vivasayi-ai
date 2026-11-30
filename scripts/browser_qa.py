@@ -150,6 +150,24 @@ def main() -> None:
             active = client.evaluate("document.querySelector('nav button[aria-current=page]')?.textContent.trim()")
             views.append({"clicked": clicked, "active": active})
 
+        client.evaluate("document.querySelector('button[aria-label^=\"Language:\"]')?.click()")
+        time.sleep(0.2)
+        language_options = client.evaluate(
+            "Array.from(document.querySelectorAll('[role=option]')).map(b => b.textContent.trim())"
+        )
+        client.evaluate("document.querySelectorAll('[role=option]')[3]?.click()")
+        time.sleep(0.2)
+        languages = client.evaluate(
+            """(() => ({
+              options: [],
+              selected: document.querySelector('button[aria-label^="Language:"]')?.getAttribute('aria-label') || null,
+              heading: document.querySelector('h1')?.textContent.trim() || null,
+              diagnostics: document.querySelectorAll('details').length,
+              technicalTagsVisible: /STT:|TTS:|NLU:|Wispr Flow:/.test(document.body.innerText)
+            }))()"""
+        )
+        languages["options"] = language_options
+
         client.evaluate("document.querySelector('[aria-label=\"Start listening\"]')?.click()")
         time.sleep(3)
         voice = client.evaluate(
@@ -168,6 +186,7 @@ def main() -> None:
         result = {
             "metrics": metrics,
             "views": views,
+            "languages": languages,
             "voice": voice,
             "runtimeErrors": len(client.runtime_errors),
         }
@@ -177,6 +196,10 @@ def main() -> None:
             raise RuntimeError("Horizontal overflow detected")
         if any(view["clicked"] != view["active"] for view in views):
             raise RuntimeError("A dashboard tab did not become active")
+        if len(languages["options"]) != 4 or "हिन्दी" not in (languages["selected"] or ""):
+            raise RuntimeError("Language selector did not expose or apply all four modes")
+        if languages["diagnostics"] or languages["technicalTagsVisible"]:
+            raise RuntimeError("Technical provider diagnostics remain visible in the farmer UI")
         if not voice["orb"] or client.runtime_errors:
             raise RuntimeError("Voice activation or browser runtime check failed")
     finally:

@@ -194,7 +194,7 @@ async def extract_intent_with_gemini(
     timeout_seconds: Optional[float] = None,
 ) -> Optional[Dict[str, Any]]:
     """
-    Extract multilingual (Tamil, English, Tanglish) intent and structured backend tool call
+    Extract multilingual (Tamil, English, Hindi, Tanglish) intent and structured backend tool call
     using Gemini Flash via google-genai SDK. Returns None on missing key, rate limit, or error.
     """
     if not is_gemini_configured() or is_in_cooldown():
@@ -209,7 +209,7 @@ async def extract_intent_with_gemini(
 
     system_prompt = (
         "You are the NLU router for Vivasayi AI, a voice-first agricultural assistant for Indian farmers.\n"
-        "Understand Tamil, English, and Tanglish (code-mixed Tamil written in Latin or Tamil script).\n"
+        "Understand Tamil, English, Hindi, and Tanglish (code-mixed Tamil written in Latin or Tamil script).\n"
         "Your ONLY job is to choose the required backend tool function call(s) and extract exact parameters from the utterance.\n"
         "Rules:\n"
         "- When the farmer clearly asks for multiple independent actions, emit each required function call in spoken order (maximum 3).\n"
@@ -313,7 +313,7 @@ async def synthesize_grounded_response_with_gemini(
 
     timeout = timeout_seconds or float(os.getenv("GEMINI_TTS_TIMEOUT", "4.0"))
     model = get_gemini_model()
-    target_lang = "Tamil" if language == "ta" else "English"
+    target_lang = {"ta": "Tamil", "hi": "Hindi"}.get(language, "English")
 
     prompt = (
         f"Farmer asked: {user_query}\n"
@@ -357,7 +357,7 @@ async def transcribe_pcm_with_gemini(
 ) -> Optional[Dict[str, Any]]:
     """
     Optional cloud audio transcription via Gemini Flash multimodal audio understanding.
-    Converts 16kHz 16-bit mono PCM -> WAV and transcribes Tamil, English, or Tanglish speech.
+    Converts 16kHz 16-bit mono PCM -> WAV and transcribes Tamil, English, Hindi, or Tanglish speech.
     Returns None on missing key, rate limit, or API failure so Whisper/WebSpeech fallback runs.
     """
     if not pcm_bytes or len(pcm_bytes) < 3200:
@@ -377,7 +377,11 @@ async def transcribe_pcm_with_gemini(
     lang_hint = (
         "Tamil script (or Tanglish if spoken in English)"
         if language == "ta"
-        else ("English" if language == "en" else "Tamil, English, or Tanglish")
+        else (
+            "Hindi in Devanagari script"
+            if language == "hi"
+            else ("English" if language == "en" else "Tamil, English, Hindi, or Tanglish")
+        )
     )
     prompt = (
         f"Transcribe the farmer's speech verbatim in {lang_hint}. "
@@ -385,7 +389,7 @@ async def transcribe_pcm_with_gemini(
         "common examples include nellu (paddy), urea, coolie, thakkali (tomato), and Thanjavur. "
         "Do not translate the farmer's request. "
         "If the audio contains only silence or background noise, return an empty string for text. "
-        'Respond strictly as JSON: {"text": "<transcript>", "language": "ta" | "en"}.'
+        'Respond strictly as JSON: {"text": "<transcript>", "language": "ta" | "en" | "hi"}.'
     )
 
     try:

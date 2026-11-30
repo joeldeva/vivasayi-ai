@@ -208,7 +208,14 @@ async def execute_farmer_command(
     7. Synthesize spoken response in user's language (Tamil / English).
     8. Return typed UI card protocol. The LLM never invents tool results!
     """
-    lang = language if language in ["ta", "en"] else ("ta" if any('\u0b80' <= c <= '\u0bff' for c in text) else "en")
+    if language in ("ta", "en", "hi"):
+        lang = language
+    elif any('\u0b80' <= c <= '\u0bff' for c in text):
+        lang = "ta"
+    elif any('\u0900' <= c <= '\u097f' for c in text):
+        lang = "hi"
+    else:
+        lang = "en"
     context.active_language = lang
 
     # Log user utterance to DB volume
@@ -494,7 +501,7 @@ async def get_config():
         "gemini_stt_model": gem_status.get("stt_model", gem_status["model"]),
         "data_gov_configured": bool(data_gov_key),
         "data_gov_key_status": "configured" if data_gov_key else "Key not set",
-        "supported_languages": ["en", "ta", "auto"],
+        "supported_languages": ["en", "ta", "hi", "auto"],
         "default_language": "auto",
         "faster_whisper_info": details if active_id == "faster-whisper" else None,
         "ollama_available": ollama_ok,
