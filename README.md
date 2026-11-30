@@ -6,8 +6,11 @@ Vivasayi AI is an accessible, cream-and-forest-green agricultural intelligence d
 
 ## ⚡ 1-Command Zero-Config Startup
 
-- **Live Deployed HTTPS App:** [`https://tutorials-diane-dogs-vocational.trycloudflare.com`](https://tutorials-diane-dogs-vocational.trycloudflare.com) (see [`DEPLOYMENT.md`](DEPLOYMENT.md) for infrastructure, uptime notes & permanent upgrade path)
+- **🏆 Live Railway Cloud Deployment:** [`https://vivasayi-ai-production.up.railway.app`](https://vivasayi-ai-production.up.railway.app) — Gemini Flash NLU, persistent SQLite, 24/7 (sleeps when idle on free plan)
+- **Local Tunnel:** [`https://tutorials-diane-dogs-vocational.trycloudflare.com`](https://tutorials-diane-dogs-vocational.trycloudflare.com) *(only available when host Docker + cloudflared are running)*
 - **GitHub Repository:** [`https://github.com/joeldeva/vivasayi-ai`](https://github.com/joeldeva/vivasayi-ai)
+
+> **Recommended:** Use the Railway URL for demos — it's always accessible, no laptop required.
 
 The entire stack starts cleanly with **no `.env` file, no API keys, and no manual setup**:
 

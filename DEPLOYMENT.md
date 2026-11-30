@@ -1,113 +1,249 @@
 # 🚀 Vivasayi AI — Production Deployment Guide & Infrastructure Report
 
-## 1. Live Public Deployment Details
+## 1. Live Public Deployments
 
-- **Public HTTPS Application URL:** `https://tutorials-diane-dogs-vocational.trycloudflare.com`
-- **Public WebSocket Endpoint:** `wss://tutorials-diane-dogs-vocational.trycloudflare.com/ws/speech`
-- **Health & Provider Status API:** `https://tutorials-diane-dogs-vocational.trycloudflare.com/api/health`
-- **Dashboard Snapshot API:** `https://tutorials-diane-dogs-vocational.trycloudflare.com/api/dashboard`
-- **GitHub Repository:** [`https://github.com/joeldeva/vivasayi-ai`](https://github.com/joeldeva/vivasayi-ai)
+### 🏆 Primary — Railway Free Plan (Persistent Cloud, 24/7)
+| | |
+|---|---|
+| **HTTPS App URL** | `https://vivasayi-ai-production.up.railway.app` |
+| **WebSocket Endpoint** | `wss://vivasayi-ai-production.up.railway.app/ws/speech` |
+| **Health API** | `https://vivasayi-ai-production.up.railway.app/api/health` |
+| **Dashboard API** | `https://vivasayi-ai-production.up.railway.app/api/dashboard` |
+| **LLM** | Gemini Flash (`gemini-3-flash-preview`) |
+| **STT** | Gemini Audio (`gemini-3.1-flash-lite-preview`) → Web Speech fallback |
+| **Cost** | **$0/month** (Railway Free plan, sleeps when idle) |
+| **Volume** | `vivasayi-data` 500 MB at `/app/data` (SQLite persistent) |
+| **GitHub** | [`joeldeva/vivasayi-ai`](https://github.com/joeldeva/vivasayi-ai) |
 
 > [!IMPORTANT]
-> **Quick Tunnel Uptime & Persistence Note:** The active `trycloudflare.com` HTTPS endpoint tunnels securely to this machine's hardened Docker stack (`vivasayi-frontend` + `vivasayi-backend` + `vivasayi_data` SQLite volume + `whisper_cache` + host `Ollama qwen3.5:4b`). It runs at **$0/month**, requires the host Docker Engine and `cloudflared` daemon to remain online, and assigns a new `.trycloudflare.com` URL if `cloudflared` is restarted. For a static 24/7 URL, bind a Cloudflare Named Tunnel (`cloudflared tunnel login`) or deploy to a persistent cloud host with a disk volume.
+> **Railway Free Plan Sleep Mode:** The service sleeps after ~5 minutes of inactivity. The first request after idle wakes it in ~2–5 seconds. This is expected behaviour on the free tier.
+
+### Secondary — Docker Compose + Cloudflare Tunnel (Local)
+- **URL:** `https://tutorials-diane-dogs-vocational.trycloudflare.com` *(changes on cloudflared restart)*
+- **Requires:** Docker Desktop running + cloudflared daemon on the host machine
+- **LLM:** Gemini Flash primary → Ollama (`qwen3.5:4b`) → SemanticRuleExtractor fallback
+- **STT:** Faster-Whisper (local, offline) → Gemini Audio → Web Speech
 
 ---
 
-## 2. Deployed Production Architecture
+## 2. Railway Cloud Architecture
 
 ```text
-User Browser (Mobile / Desktop — Separate Incognito Session Verified)
+User Browser (Mobile / Desktop)
   │  HTTPS (/)  |  HTTPS (/api/*)  |  WSS (/ws/speech)
   ▼
-Cloudflare Edge TLS Termination (*.trycloudflare.com)
-  ▼  (QUIC / HTTP2 encrypted tunnel)
-vivasayi-frontend (Nginx Alpine :80 -> host 5173)
-  │  • Gzip compression + immutable asset caching (/assets/)
-  │  • Security headers: X-Content-Type-Options: nosniff, Referrer-Policy, Permissions-Policy: microphone=(self)
-  │  • Forwards X-Forwarded-Proto & WebSocket Upgrade headers
-  ▼
-vivasayi-backend (FastAPI + single-worker Uvicorn :8000, healthy)
-  ├── Faster-Whisper CPU STT (Systran/faster-whisper-tiny, int8, bounded cpu_threads=4) OR Gemini Flash Audio (cloud profile)
-  ├── Hybrid NLU: Gemini Flash (`gemini-2.5-flash` primary via `google-genai`) -> Ollama (`qwen3.5:4b`) -> Deterministic Rule Engine
-  ├── SQLite 3 + FTS5 Persistent DB (/app/data/vivasayi.db on Docker volume `vivasayi_data`)
-  ├── Open-Meteo Live Weather & Geocoding (with 30m TTL cache)
-  └── AGMARKNET / data.gov.in Market Prices (dated 2026-11-28 snapshot when API key omitted)
+Railway Edge  (us-west2 → sin1 CDN hop)
+  ▼  TLS terminated, forwarded to container
+Single Container: vivasayi-ai (Dockerfile.railway)
+  ├── Node 20 Alpine build stage → React Vite SPA bundle (/app/static/)
+  ├── Python 3.10-slim runtime
+  │     ├── FastAPI + Uvicorn (port $PORT, single worker)
+  │     ├── Gemini Flash NLU (gemini-3-flash-preview via google-genai SDK)
+  │     ├── Gemini Audio STT (gemini-3.1-flash-lite-preview) → Web Speech fallback
+  │     ├── SQLite 3 + FTS5 at /app/data/vivasayi.db (Railway volume)
+  │     ├── All 27 backend tools (weather, market, RAG, expenses, revenue, profit...)
+  │     └── TNAU RAG corpus (12 records, FTS5 indexed on startup)
+  └── Static SPA served by FastAPI StaticFiles from /app/static/
+      └── SPA catch-all: any non-/api path → /app/static/index.html
+
+Railway Volume: vivasayi-data (500 MB) → /app/data (persistent across deploys)
 ```
 
 ---
 
-## 3. Cloud Readiness & STT Evaluation (Gemini Flash vs Local Whisper)
+## 3. Railway Deployment Configuration
 
-| Stack Mode | Backend Image Size | Dependencies | Best Use Case |
-|---|---|---|---|
-| **Standard Zero-Config (`compose.yaml`)** | `856 MB` (`201 MB` content) | `requirements.txt` (`faster-whisper` + `google-genai`) | Offline-capable local/tunnel deployment with zero API keys required (`faster-whisper` STT + `SemanticRuleExtractor`). |
-| **Lightweight Cloud (`compose.cloud.yaml`)** | `296 MB` (`68.3 MB` content, **65% smaller**) | `requirements-cloud.txt` (`google-genai`, no `faster-whisper`/`numpy`/CTranslate2) | Pure cloud containers (Cloud Run / Railway / Render / Fly) with zero laptop, GPU, or Ollama host dependency (`STT_PROVIDER=gemini` -> Web Speech fallback). |
+### Service Identifiers
+| Field | Value |
+|---|---|
+| Project ID | `1519dbe8-228a-4005-906f-ba15379c0432` |
+| Service ID | `51a3a4cb-d168-4b9a-a51e-cb1b12caa820` |
+| Environment ID | `01abdbb1-a71a-431f-a231-d601efb280fe` |
+| Volume ID | `d4344688-07c3-4ed6-a85d-556974ed5bde` |
 
-### Gemini Flash Audio STT vs Local Faster-Whisper Evaluation
-- **Tanglish & Tamil Accuracy:** Gemini Flash (`gemini-2.5-flash`) excels on code-mixed Tamil-English agricultural terms when `GEMINI_API_KEY` is configured and network connectivity is good; local `faster-whisper-tiny` handles standard Tamil/English completely offline at `$0` marginal API cost.
-- **Cloud Footprint:** Removing `faster-whisper`, `ctranslate2`, `onnxruntime`, and `numpy` reduces the backend container image from `856 MB` to `296 MB` and avoids cold-start Whisper model loading when running `compose.cloud.yaml`.
-- **Resilience & Rate-Limit Protection:** `gemini_service.py` enforces server-side cooldown (`30s` on `429 RESOURCE_EXHAUSTED`, `60s` on auth errors) and async timeouts (`GEMINI_TIMEOUT=8.0s`, `GEMINI_STT_TIMEOUT=10.0s`), falling back transparently to Faster-Whisper / Ollama / `SemanticRuleExtractor` / Web Speech without exposing credentials or crashing.
+### Environment Variables (Railway Production)
+| Variable | Value | Notes |
+|---|---|---|
+| `GEMINI_API_KEY` | `****` | From Railway secret store (never committed) |
+| `GEMINI_MODEL` | `gemini-3-flash-preview` | NLU + function calling |
+| `GEMINI_STT_MODEL` | `gemini-3.1-flash-lite-preview` | Audio transcription |
+| `STT_PROVIDER` | `gemini` | Disables Faster-Whisper (not installed in cloud image) |
+| `DATABASE_PATH` | `/app/data/vivasayi.db` | Mounted on Railway volume |
+| `STATIC_DIR` | `/app/static` | React SPA build output |
+| `HOST` | `0.0.0.0` | Bind all interfaces |
+| `PORT` | `8000` | (Railway overrides with `$PORT`) |
+| `UVICORN_RELOAD` | `false` | No file-watcher in production |
+| `CORS_ORIGINS` | `https://vivasayi-ai-production.up.railway.app` | |
+| `CORS_ORIGIN_REGEX` | `^https://[a-z0-9-]+\.up\.railway\.app$` | |
+| `GEMINI_TIMEOUT` | `12.0` | NLU request timeout (seconds) |
 
----
-
-## 4. Platform Evaluation & Hosting Cost Breakdown
-
-| Platform Option | Estimated Cost | Suitability | Status / Decision |
-|---|---|---|---|
-| **Docker Compose + Cloudflare Tunnel (Active)** | **$0.00 / month** | Serves rebuilt full stack (`vivasayi-frontend` + `vivasayi-backend`, `27` tools, `google-genai` SDK, `vivasayi_data` volume) over public HTTPS/WSS. | **Active & Verified** |
-| **Standalone Cloud PaaS (`compose.cloud.yaml` + Render/Railway/Cloud Run)** | $0 free tier or ~$5–$7/mo (disk/egress) | Now architecturally ready at `296 MB` with zero laptop/local-model dependencies (`GEMINI_API_KEY` + persistent SQLite disk mount). | Ready to deploy once a PaaS CLI/account & billing (if applicable) are signed in/approved by the operator |
-| Cloudflare Named Tunnel (`cloudflared tunnel login`) | **$0/mo** (+ ~$10/yr custom domain) | Gives permanent custom HTTPS domain while keeping `vivasayi_data` persistent. | Recommended zero-cost permanent upgrade |
-
----
-
-## 4. Production Hardening & Performance Tuning Applied
-
-- **Zero Reload Overhead ([`backend/run.py`](backend/run.py)):** Disabled `uvicorn --reload` in production containers (`UVICORN_RELOAD=false`), eliminating duplicate file-watcher processes.
-- **CPU Thread Bounding ([`backend/app/whisper_engine.py`](backend/app/whisper_engine.py)):** Configured `cpu_threads=min(4, os.cpu_count() or 2)` and `num_workers=1` for predictable container latency (`154.9 MiB` RAM footprint).
-- **CORS & WebSocket Security ([`backend/app/main.py`](backend/app/main.py), [`compose.yaml`](compose.yaml)):** Explicit local origins + `CORS_ORIGIN_REGEX=^https://[a-z0-9-]+\.trycloudflare\.com$`, with `allow_credentials` disabled whenever wildcard `*` is used. Verified disallowed origins (`https://evil.example.com`) receive no `Access-Control-Allow-Origin` header.
-- **Nginx TLS Proxy & Mic Permissions ([`frontend/nginx.conf`](frontend/nginx.conf)):** Configured `Permissions-Policy: microphone=(self)`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, gzip compression, immutable Vite bundle caching, and `X-Forwarded-Proto $scheme`.
-- **Docker Healthchecks ([`compose.yaml`](compose.yaml)):** Added `/health` probes on both containers with `depends_on: backend: condition: service_healthy`.
-- **Zero-Config Preserved:** All `.env` requirements remain strictly optional; missing `WISPR_API_KEY` and `DATA_GOV_API_KEY` report `"Key not set"` honestly on the live deployment.
-
----
-
-## 5. Production Test Verification Results (Fresh Incognito Session)
-
-Tested directly against `https://tutorials-diane-dogs-vocational.trycloudflare.com` with fresh incognito Chrome profiles and live WSS WebSocket clients:
-
-1. **HTTPS & Security Headers:** `GET /` and `GET /api/health` returned `200 OK`, `X-Content-Type-Options: nosniff`, `Permissions-Policy: microphone=(self)`, `active_stt: "faster-whisper"`, `registered_tools_count: 27`, and blocked `https://evil.example.com` CORS requests.
-2. **WSS Full Voice Pipeline Over Edge Tunnel:**
-   - **Farm Memory (`en`/`ta`):** Saved `Muthu`, `Thanjavur`, `4 acres paddy in Kaveri plot` -> verified Overview view & auto-hydration.
-   - **Weather (`ta`):** `"இன்று மழை வருமா?"` -> auto-hydrated Thanjavur and navigated to `weather` view.
-   - **Market (`ta`):** `"தக்காளி சந்தை விலை என்ன?"` -> navigated to `market`, confirmed `api_key_status: "Key not set"` and dated snapshot prices.
-   - **Crop Advisory RAG (`ta`):** `"நெல் குலை நோய் இலைப் புள்ளி தூர் கட்டும் பருவம் தஞ்சாவூர்"` -> navigated to `advisory` with TNAU grounded citations.
-   - **Tanglish Multi-Expense & Confirmation:** `"Paddy ku urea 1200 rs and coolie 800 rs spent yesterday"` -> confirmed with `"சரி"` -> saved `₹2,000.0` atomically to SQLite.
-   - **Profit Engine:** `"Open profit"` -> deterministically computed `total_expenses: 2000.0`, `total_booked_revenue: 15000.0`, `total_booked_profit_loss: 13000.0`, `overall_margin_pct: 86.7%`.
-   - **Cleanup:** Reverted temporary test writes cleanly via `"Undo"`, `"Delete Kaveri plot"`, and `"Delete my farm profile"`.
-3. **Separate Browser UI Verification:** Fresh `--incognito` Chromium captures verified Desktop (`1440×1200`) and Mobile (`520×1100`) layouts render all 7 tabs, KPIs (`₹15,000` Booked Sales = `₹15,000` Net Profit), cream/forest-green styling, and honest provider/key badges.
+### Service Settings
+- `sleepApplication: true` (required by Railway Free plan)
+- `healthcheckPath: /health`
+- `healthcheckTimeout: 60s`
+- `restartPolicy: ON_FAILURE (5 retries)`
+- Build: `Dockerfile.railway` (single-container, root context)
+- Source: `joeldeva/vivasayi-ai@master` (auto-deploys on push)
 
 ---
 
-## 6. Redeployment & Zero-Config Startup Instructions
+## 4. Redeploy Instructions
 
-### Option A — Re-run Zero-Config Stack + Public HTTPS Tunnel
+### Option A — Railway (Cloud, Persistent, Recommended)
+```bash
+# 1. Clone repo
+git clone https://github.com/joeldeva/vivasayi-ai.git
+cd vivasayi-ai
+
+# 2. Push changes — Railway auto-deploys from master
+git push origin master
+
+# 3. Or trigger redeploy via Railway MCP / Dashboard
+# railway redeploy --service vivasayi-ai
+
+# 4. Verify deployment
+curl https://vivasayi-ai-production.up.railway.app/api/health
+```
+
+### Option B — Docker Compose Zero-Config (Local / Hackathon Judge)
 ```bash
 git clone https://github.com/joeldeva/vivasayi-ai.git
 cd vivasayi-ai
-docker compose up --build -d
-cloudflared tunnel --url http://127.0.0.1:5173 --no-autoupdate
+# No .env file required — all features start with safe defaults
+docker compose up --build
+# Open: http://localhost:5173
 ```
 
-### Option B — Local Judge Launch (Offline / Zero Configuration)
+### Option C — Docker Compose + Cloudflare HTTPS Tunnel
 ```bash
-docker compose up --build
-# Open http://localhost:5173
+docker compose up --build -d
+cloudflared tunnel --url http://127.0.0.1:5173 --no-autoupdate
+# Public HTTPS URL printed in cloudflared output
 ```
 
 ---
 
-## 7. Final Hackathon Demo Instructions (Live HTTPS)
+## 5. Local Architecture (compose.yaml)
 
-1. Open the public HTTPS URL in Chrome or Edge (Desktop or Mobile) — HTTPS grants browser microphone permission cleanly outside localhost.
-2. Tap the **Voice Orb** once to activate hands-free continuous mode (`Listening -> Thinking -> Speaking -> Listening`).
-3. Follow [`DEMO_SCRIPT.md`](DEMO_SCRIPT.md) completely by voice: set profile & plots, ask weather, check market (`Key not set` + dated snapshot), log Tanglish expenses with `"சரி"` confirmation, inspect Profit & Loss, and switch dashboard views/date filters by voice alone.
+```text
+User Browser (Mobile / Desktop)
+  │  HTTP (/)  |  HTTP (/api/*)  |  WS (/ws/speech)
+  ▼
+vivasayi-frontend (Nginx Alpine :80 → host 5173)
+  │  • Gzip + immutable asset caching
+  │  • Security headers (Permissions-Policy: microphone=(self), nosniff, Referrer-Policy)
+  │  • WebSocket Upgrade proxy + X-Forwarded-Proto
+  ▼
+vivasayi-backend (FastAPI + Uvicorn :8000)
+  ├── Faster-Whisper CPU STT (tiny, int8, cpu_threads≤4)  OR  Gemini Audio STT
+  ├── Gemini Flash NLU (gemini-3-flash-preview) → Ollama (qwen3.5:4b) → SemanticRuleExtractor
+  ├── SQLite 3 + FTS5 at /app/data/vivasayi.db (Docker volume vivasayi_data)
+  ├── Open-Meteo Live Weather (30 min cache)
+  └── AGMARKNET snapshot + data.gov.in (dated when API key omitted)
+```
+
+---
+
+## 6. Production Hardening Applied
+
+| Hardening | Implementation |
+|---|---|
+| Zero-config startup | All env vars have safe defaults; missing keys never crash the app |
+| Security headers | `nosniff`, `Permissions-Policy: microphone=(self)`, `Referrer-Policy` |
+| CORS lockdown | Explicit allow-list + regex; evil origins blocked (`ACAO: None`) |
+| API key safety | Server-side only; never logged, never exposed to frontend |
+| DB persistence | Docker volume `vivasayi_data` / Railway volume `vivasayi-data` at `/app/data` |
+| Input validation | Pydantic schemas on all API endpoints; SQL parameterized queries |
+| Rate limit protection | 30s cooldown on Gemini 429; 60s on auth errors; async timeouts |
+| Restart policy | `ON_FAILURE (5 retries)` on Railway; `restart: unless-stopped` in compose |
+| Healthcheck | `/health` → `200 OK` with provider status; Docker + Railway probe |
+| CPU bounding | `cpu_threads=min(4, cpu_count)`, `num_workers=1` for predictable latency |
+
+---
+
+## 7. E2E Test Results — Railway Deployment
+
+Tested against `https://vivasayi-ai-production.up.railway.app` (2026-11-30):
+
+### HTTP & Security
+| Test | Result |
+|---|---|
+| `GET /` → 200 OK | ✅ |
+| `Permissions-Policy: microphone=(self)` | ✅ |
+| `X-Content-Type-Options: nosniff` | ✅ |
+| `Referrer-Policy` header present | ✅ |
+| Evil origin CORS blocked | ✅ (`ACAO: None` for `evil.example.com`) |
+| `GET /api/health` → 200 OK | ✅ |
+| `gemini_configured: true` | ✅ |
+| `gemini_model: gemini-3-flash-preview` | ✅ |
+| `active_llm_model: Gemini (gemini-3-flash-preview)` | ✅ |
+| `registered_tools_count: 27` | ✅ |
+| `GET /api/dashboard` → 200 OK | ✅ |
+
+### WebSocket & NLU (All 9 flows)
+| Flow | Tool Called | NLU Provider |
+|---|---|---|
+| Farm memory save | `update_farm_memory` | ✅ Gemini |
+| Weather query | `get_weather` | ✅ Gemini |
+| Crop advisory (RAG) | `get_crop_advisory` | ✅ Gemini |
+| Market prices | `get_market_prices` | ✅ Gemini |
+| Batch expense entry | `record_expenses_batch` | ✅ Gemini |
+| Sale recording | `record_sale` | ✅ Gemini |
+| Dashboard navigation | `navigate_dashboard` | ✅ Gemini |
+| Profit analysis | `analyze_farm_profit` | ✅ Gemini |
+
+### Resource Usage (Railway Free)
+| Metric | Value |
+|---|---|
+| Memory | ~57–80 MB / 512 MB limit |
+| CPU (idle) | 0.0003 vCPU |
+| Disk (SQLite volume) | < 1 MB / 500 MB |
+| Image size | ~296 MB (cloud profile, no Whisper) |
+| Cold start | ~2–5 s (sleep mode wake) |
+
+---
+
+## 8. Known Limitations & Service Dependencies
+
+| Limitation | Detail |
+|---|---|
+| Railway sleep mode | Free plan sleeps after ~5 min idle; first request wakes in 2–5s |
+| Gemini API quota | Shared `gemini-3-flash-preview` free tier; 429 triggers 30s fallback |
+| Gemini STT model | `gemini-3.1-flash-lite-preview` (confirmed working); browser Web Speech is the fallback |
+| Market prices | Live data requires `DATA_GOV_API_KEY`; dated snapshot used when key absent |
+| Wispr Flow | Requires `WISPR_API_KEY`; gracefully shows "Key not set" |
+| Ollama / local LLM | Not available in Railway cloud image (zero disk space for model weights) |
+| Faster-Whisper | Not installed in `requirements-cloud.txt`; Web Speech is the cloud STT fallback |
+
+---
+
+## 9. Hackathon Demo Instructions
+
+1. Open **`https://vivasayi-ai-production.up.railway.app`** in Chrome / Edge (desktop or mobile).
+2. The first load may take 3–5 seconds if the service was sleeping.
+3. Grant microphone permission when prompted.
+4. Tap the **Voice Orb** once to activate continuous hands-free mode.
+5. Follow [`DEMO_SCRIPT.md`](DEMO_SCRIPT.md) entirely by voice:
+   - Set farm profile and plots
+   - Ask weather, check market prices (shows "Key not set" for live API)
+   - Log Tanglish expenses with Tamil confirmation ("சரி")
+   - Inspect Profit & Loss, break-even analysis
+   - Switch dashboard views by voice
+
+---
+
+## 10. Gemini Model Notes
+
+> [!WARNING]
+> `gemini-2.5-flash` returns **404 NOT_FOUND** for new Google AI Studio API keys.
+> `gemini-3.8-flash` and `gemini-flash-latest` return **503 UNAVAILABLE** intermittently.
+
+**Confirmed working models (2026-11-30):**
+| Model | Purpose | Status |
+|---|---|---|
+| `gemini-3-flash-preview` | NLU / function calling | ✅ Working |
+| `gemini-3.1-flash-lite-preview` | Audio STT | ✅ Working |
+| `gemini-2.5-flash` | (deprecated for new keys) | ❌ 404 |
+| `gemini-3.8-flash` | (intermittent) | ⚠️ 503 |
+
+Both model names are configurable via `GEMINI_MODEL` and `GEMINI_STT_MODEL` env vars without code changes.
